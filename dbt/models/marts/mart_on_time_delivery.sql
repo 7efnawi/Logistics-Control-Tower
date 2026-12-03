@@ -7,6 +7,7 @@ with delivered as (
     from {{ ref('int_shipment_milestones') }}
     where is_delivered = 1
       and delivery_month is not null
+      and is_on_time is not null
 
 )
 

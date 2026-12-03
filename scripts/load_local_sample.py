@@ -10,6 +10,7 @@ This lets Role 4 develop and test all dbt staging, intermediate, and mart models
 locally while waiting for Role 3's Spark Batch job (`gold/daily_shipment_facts`).
 
 Usage:
+    .\.venv\Scripts\python.exe simulator/generate.py --mode backfill --days 100 --shipments 600 --out data/bronze
     .\.venv\Scripts\python.exe scripts/load_local_sample.py
 """
 import json

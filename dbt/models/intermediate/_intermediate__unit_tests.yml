@@ -135,3 +135,40 @@ unit_tests:
           total_transit_hours: null
           is_on_time: null
           delay_hours: null
+
+  - name: test_int_milestones_inverted_timestamps_return_null
+    description: >
+      Verify out-of-order or corrupt milestone timestamps (end < start) produce
+      NULL durations rather than negative port dwell, customs, or transit hours.
+    model: int_shipment_milestones
+    given:
+      - input: ref('stg_daily_shipment_facts')
+        rows:
+          - shipment_id: 'S000005'
+            fact_date: '2026-10-03'
+            carrier_id: 'C3'
+            origin_port_id: 'ALX'
+            origin_port_name: 'Alexandria'
+            destination_city: 'Giza'
+            lane: 'Alexandria-Giza'
+            current_status: 'delivered'
+            is_delivered: 1
+            scheduled_pickup_at: '2026-10-02 12:00:00'
+            promised_at: '2026-10-05 12:00:00'
+            picked_up_at: '2026-10-02 12:00:00'
+            at_port_at: '2026-10-02 18:00:00'
+            customs_at: '2026-10-02 10:00:00'
+            out_for_delivery_at: '2026-10-02 08:00:00'
+            delivered_at: '2026-10-02 06:00:00'
+      - input: ref('stg_carriers')
+        rows:
+          - {carrier_id: 'C3', carrier_name: 'DeltaFreight'}
+      - input: ref('stg_ports')
+        rows:
+          - {port_id: 'ALX', port_name: 'Alexandria'}
+    expect:
+      rows:
+        - shipment_id: 'S000005'
+          port_dwell_hours: null
+          customs_hours: null
+          total_transit_hours: null

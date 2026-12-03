@@ -121,8 +121,10 @@ WITH (
 );
 GO
 
+-- Use DELETE inside the explicit transaction because Synapse Dedicated SQL Pool
+-- disallows TRUNCATE TABLE inside BEGIN TRANSACTION ... COMMIT TRANSACTION.
 BEGIN TRANSACTION;
-    TRUNCATE TABLE raw.daily_shipment_facts;
+    DELETE FROM raw.daily_shipment_facts;
     INSERT INTO raw.daily_shipment_facts
     SELECT * FROM raw.daily_shipment_facts_stg;
 COMMIT TRANSACTION;
