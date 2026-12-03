@@ -1,0 +1,84 @@
+version: 2
+
+models:
+  - name: mart_on_time_delivery
+    description: Monthly On-Time Delivery % KPI across delivered shipments.
+    columns:
+      - name: delivery_month
+        description: First day of the delivery month (UTC).
+        data_tests:
+          - unique
+          - not_null
+      - name: delivered_shipments
+        description: Total delivered shipments in the month.
+        data_tests:
+          - not_null
+      - name: on_time_shipments
+        description: Count of shipments delivered on or before promised_at.
+        data_tests:
+          - not_null
+      - name: on_time_delivery_pct
+        description: Percentage of delivered shipments arriving on time (0-100).
+        data_tests:
+          - not_null
+
+  - name: mart_port_dwell_time
+    description: Monthly average, min, and max port dwell hours (at_port -> customs) per port.
+    columns:
+      - name: port_month
+        description: Month the shipment exited port dwell into customs.
+        data_tests:
+          - not_null
+      - name: origin_port_id
+        description: Origin port identifier.
+        data_tests:
+          - not_null
+      - name: shipments_cleared_port
+        data_tests:
+          - not_null
+      - name: avg_port_dwell_hours
+        data_tests:
+          - not_null
+
+  - name: mart_customs_time
+    description: Monthly average, min, and max customs clearance hours (customs -> out_for_delivery) per port.
+    columns:
+      - name: customs_month
+        description: Month the shipment cleared customs.
+        data_tests:
+          - not_null
+      - name: origin_port_id
+        description: Origin port identifier.
+        data_tests:
+          - not_null
+      - name: shipments_cleared_customs
+        data_tests:
+          - not_null
+      - name: avg_customs_hours
+        data_tests:
+          - not_null
+
+  - name: mart_carrier_scorecards
+    description: >
+      Monthly carrier performance scorecard by shipping lane (at least 3 months
+      history), combining On-Time %, Port Dwell, Customs Time, and Total Transit Time.
+    columns:
+      - name: scorecard_month
+        description: Month of scheduled shipment pickup.
+        data_tests:
+          - not_null
+      - name: carrier_id
+        description: Carrier identifier.
+        data_tests:
+          - not_null
+      - name: carrier_name
+        description: Carrier display name.
+        data_tests:
+          - not_null
+      - name: lane
+        description: Origin-Destination shipping lane.
+        data_tests:
+          - not_null
+      - name: total_shipments
+        data_tests:
+          - not_null

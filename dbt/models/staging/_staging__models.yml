@@ -1,0 +1,71 @@
+version: 2
+
+models:
+  - name: stg_carriers
+    description: Standardized carrier dimension view (1 row per carrier_id).
+    columns:
+      - name: carrier_id
+        description: Primary key of the shipping carrier.
+        data_tests:
+          - unique
+          - not_null
+      - name: carrier_name
+        description: Human-readable carrier name.
+        data_tests:
+          - not_null
+
+  - name: stg_ports
+    description: Standardized origin port dimension view (1 row per port_id).
+    columns:
+      - name: port_id
+        description: Primary key of the origin port (e.g., ALX, DAM, PSD).
+        data_tests:
+          - unique
+          - not_null
+      - name: port_name
+        description: Port city name.
+        data_tests:
+          - not_null
+
+  - name: stg_daily_shipment_facts
+    description: >
+      Normalized shipment fact view. Acts as the dialect/type seam between raw
+      warehouse ingestion (DuckDB local or Synapse Dedicated Pool) and downstream
+      milestone calculations.
+    columns:
+      - name: shipment_id
+        description: Unique shipment identifier.
+        data_tests:
+          - unique
+          - not_null
+      - name: carrier_id
+        description: Foreign key to stg_carriers.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_carriers')
+                field: carrier_id
+      - name: origin_port_id
+        description: Foreign key to stg_ports.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_ports')
+                field: port_id
+      - name: current_status
+        description: Latest recorded lifecycle status for the shipment.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['picked_up', 'at_port', 'customs', 'out_for_delivery', 'delivered']
+      - name: is_delivered
+        description: Integer flag (1 = delivered, 0 = in progress) for T-SQL & DuckDB parity.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
