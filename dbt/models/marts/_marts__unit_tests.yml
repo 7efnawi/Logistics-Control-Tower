@@ -1,0 +1,34 @@
+version: 2
+
+unit_tests:
+  - name: test_carrier_scorecards_zero_delivered_denominator
+    description: >
+      Verify NULLIF prevents division by zero when a carrier/lane/month has only
+      in-progress shipments (delivered_shipments = 0).
+    model: mart_carrier_scorecards
+    given:
+      - input: ref('int_shipment_milestones')
+        rows:
+          - shipment_id: 'S900001'
+            pickup_month: '2026-11-01'
+            carrier_id: 'C1'
+            carrier_name: 'FastLine'
+            lane: 'Alexandria-Cairo'
+            is_delivered: 0
+            is_on_time: null
+            port_dwell_hours: 10.0
+            customs_hours: null
+            total_transit_hours: null
+    expect:
+      rows:
+        - scorecard_month: '2026-11-01'
+          carrier_id: 'C1'
+          carrier_name: 'FastLine'
+          lane: 'Alexandria-Cairo'
+          total_shipments: 1
+          delivered_shipments: 0
+          on_time_shipments: 0
+          on_time_delivery_pct: null
+          avg_port_dwell_hours: 10.0
+          avg_customs_hours: null
+          avg_transit_hours: null

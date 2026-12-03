@@ -1,0 +1,47 @@
+version: 2
+
+sources:
+  - name: lct_raw
+    description: >
+      Raw ingested tables for Logistics Control Tower analytics.
+      Populated locally by `scripts/load_local_sample.py` into DuckDB (`raw.*`),
+      and on Azure Synapse Dedicated SQL Pool by `sql/synapse/02_dedicated_pool_load.sql`.
+    schema: "{{ var('raw_schema', 'raw') }}"
+    tables:
+      - name: carriers
+        description: Master carrier lookup table.
+        columns:
+          - name: carrier_id
+            data_tests:
+              - unique
+              - not_null
+          - name: name
+            data_tests:
+              - not_null
+
+      - name: ports
+        description: Master origin port lookup table with coordinates.
+        columns:
+          - name: port_id
+            data_tests:
+              - unique
+              - not_null
+          - name: name
+            data_tests:
+              - not_null
+
+      - name: daily_shipment_facts
+        description: >
+          Shipment fact table (1 row per shipment_id) containing milestone timestamps
+          needed for On-time %, Port Dwell Time, Customs Time, and Carrier Scorecards.
+        columns:
+          - name: shipment_id
+            data_tests:
+              - unique
+              - not_null
+          - name: carrier_id
+            data_tests:
+              - not_null
+          - name: origin_port_id
+            data_tests:
+              - not_null
