@@ -27,9 +27,11 @@
 - Consumes: Airflow Variable `dbt_target` (`local` | `synapse`), `/opt/airflow/dbt`, `/opt/airflow/scripts/load_local_sample.py`.
 - Produces: Executable `load_facts_to_dedicated_pool`, `dbt_run`, and `dbt_test` tasks inside `daily_batch` DAG.
 
-- [ ] **Step 1: Update `load_facts_to_dedicated_pool`, `dbt_run`, and `dbt_test` in `airflow/dags/daily_dag.py`**
-  - When `dbt_target == 'local'`: run `python /opt/airflow/scripts/load_local_sample.py` in `load_facts_to_dedicated_pool`, then `dbt run --target local` and `dbt test --target local`.
-  - When `dbt_target == 'synapse'`: verify `SYNAPSE_SERVER`/`SYNAPSE_DB`/`SYNAPSE_USER`/`SYNAPSE_PASSWORD` are set, run `dbt run --target synapse`, and `dbt test --target synapse --exclude-resource-type unit_test`.
+- [ ] **Step 1: Update `airflow/docker-compose.yaml` and `airflow/dags/daily_dag.py`**
+  - Mount `../scripts:/opt/airflow/scripts` in `airflow/docker-compose.yaml`.
+  - Pin `DUCKDB_PATH=/opt/airflow/data/local_warehouse.duckdb` on all 3 Role 4 tasks so `load_local_sample.py` and `dbt` share the same DuckDB file.
+  - Strictly validate `dbt_target` (`local` or `synapse`) and require `synapse_load_confirmed=true` before `dbt_run` proceeds on `synapse`.
+  - Note: Airflow worker containers require `dbt-duckdb` (or `dbt-synapse`) installed (e.g., via `_PIP_ADDITIONAL_REQUIREMENTS` or custom image) to execute `dbt_run` / `dbt_test`.
 - [ ] **Step 2: Verify Python syntax**
   Run `python -m py_compile airflow/dags/daily_dag.py` and confirm exit code `0`.
 
