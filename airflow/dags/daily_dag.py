@@ -27,20 +27,32 @@ with DAG(
     )
     load_pool = BashOperator(
         task_id="load_facts_to_dedicated_pool",
-        bash_command="echo 'TODO (person 4): COPY INTO / CTAS into Dedicated pool'",
+        bash_command=(
+            "TARGET='{{ var.value.get(\"dbt_target\", \"local\") }}'; "
+            "if [ \"$TARGET\" = \"local\" ]; then "
+            "  python /opt/airflow/scripts/load_local_sample.py; "
+            "else "
+            "  echo 'Ensure lct_dw is Resumed and sql/synapse/02_dedicated_pool_load.sql has loaded gold/*.parquet'; "
+            "fi"
+        ),
     )
     dbt_run = BashOperator(
         task_id="dbt_run",
         bash_command=(
-            "echo 'TODO (person 4): dbt run --project-dir /opt/airflow/dbt "
-            "--profiles-dir /opt/airflow/dbt --target {{ var.value.get(\"dbt_target\", \"local\") }}'"
+            "dbt run --project-dir /opt/airflow/dbt "
+            "--profiles-dir /opt/airflow/dbt "
+            "--target {{ var.value.get(\"dbt_target\", \"local\") }}"
         ),
     )
     dbt_test = BashOperator(
         task_id="dbt_test",
         bash_command=(
-            "echo 'TODO (person 4): dbt test --project-dir /opt/airflow/dbt "
-            "--profiles-dir /opt/airflow/dbt --target {{ var.value.get(\"dbt_target\", \"local\") }}'"
+            "TARGET='{{ var.value.get(\"dbt_target\", \"local\") }}'; "
+            "if [ \"$TARGET\" = \"synapse\" ]; then "
+            "  dbt test --project-dir /opt/airflow/dbt --profiles-dir /opt/airflow/dbt --target synapse --exclude-resource-type unit_test; "
+            "else "
+            "  dbt test --project-dir /opt/airflow/dbt --profiles-dir /opt/airflow/dbt --target local; "
+            "fi"
         ),
     )
 
