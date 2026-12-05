@@ -1,0 +1,75 @@
+# Logistics Control Tower — Cross-Team Data Contract
+
+> **Status:** Locked Baseline for Week 2 Integration (pending Role 1/2/3/5 sign-off)  
+> **Owner:** Role 4 (Synapse + dbt) & Role 5 (Data Contract + SQL + QA)  
+> **Storage Account:** `adlslogisticsdepi19` (`https://adlslogisticsdepi19.dfs.core.windows.net/`)
+
+---
+
+## 1. Seam 1: Simulator (Role 1) → Spark Streaming (Role 2)
+
+| Stream | ADLS / Local Path | Format | Required Fields |
+|---|---|---|---|
+| **Status Events** | `stream/events/` (`events_*.json`) | JSON Lines | `event_id` (or deterministic hash of `shipment_id + status + event_time`), `shipment_id`, `status`, `event_time`, `ingest_time`, `location` (optional/agreed) |
+| **GPS Pings** | `stream/gps/` (`gps_*.json`) | JSON Lines | `shipment_id`, `lat`, `lon`, `speed_kmh`, `ping_time`, `ingest_time` |
+
+**Alignment Notes:**
+- Valid `status` enum: `picked_up`, `at_port`, `customs`, `out_for_delivery`, `delivered`.
+- Role 1 & Role 2 must confirm whether `bronze/status_events` or `stream/events/` is the canonical streaming input path and ensure `event_id` is either emitted by `simulator/generate.py` or deterministically derived in Spark before `.dropDuplicates(["event_id"])`.
+
+---
+
+## 2. Seam 2: Spark Streaming (Role 2) → Synapse Serverless Views (Role 4) → Exception Report (Role 5)
+
+| Delta Table | ADLS Gen2 Path | Synapse Serverless View (`lct_live`) | Grain & Merge Rule |
+|---|---|---|---|
+| `silver/shipment_status` | `https://adlslogisticsdepi19.dfs.core.windows.net/silver/shipment_status/` | `dbo.vw_shipment_status_live` | 1 row per `shipment_id`; `MERGE` only when `s.event_time > t.event_time` |
+| `silver/last_ping` | `https://adlslogisticsdepi19.dfs.core.windows.net/silver/last_ping/` | `dbo.vw_last_ping_live` | 1 row per `shipment_id`; `MERGE` only when `s.ping_time > t.ping_time` |
+| `silver/shipment_events` | `https://adlslogisticsdepi19.dfs.core.windows.net/silver/shipment_events/` | `dbo.vw_shipment_events_live` | Append/deduped event log keyed by `event_id` |
+
+**Role 5 Exception Rules (consuming Role 4 Serverless Views, never raw paths):**
+- **Stuck Shipment:** `vw_shipment_status_live` where `status <> 'delivered'` and elapsed hours since `event_time` > `48h`.
+- **Silent GPS:** `vw_last_ping_live` joined with active shipments where elapsed hours since `ping_time` > `6h`.
+
+---
+
+## 3. Seam 3: Spark Batch (Role 3) → Dedicated SQL Pool `lct_dw` (Role 4)
+
+> [!IMPORTANT]
+> **Parquet Only:** Azure Synapse Dedicated SQL Pool `COPY INTO` supports `PARQUET`, `CSV`, and `ORC` — **not JSON**. Role 3 MUST export `gold/daily_shipment_facts` (and `carriers`, `ports` if refreshed) as **Parquet**.
+
+### 3.1 `gold/daily_shipment_facts/*.parquet` → `raw.daily_shipment_facts` (16 Columns)
+
+| # | Column Name | Synapse Type (`lct_dw`) | Nullable | dbt Staging Alias (`stg_daily_shipment_facts`) |
+|---|---|---|---|---|
+| 1 | `shipment_id` | `NVARCHAR(64)` | NO | `shipment_id` (unique, not_null) |
+| 2 | `fact_date` | `DATE` | NO | `fact_date` |
+| 3 | `carrier_id` | `NVARCHAR(32)` | NO | `carrier_id` (not_null) |
+| 4 | `origin_port_id` | `NVARCHAR(32)` | NO | `origin_port_id` (not_null) |
+| 5 | `origin` | `NVARCHAR(128)` | YES | `origin_port_name` |
+| 6 | `destination` | `NVARCHAR(128)` | YES | `destination_city` |
+| 7 | `lane` | `NVARCHAR(256)` | YES | `lane` |
+| 8 | `pickup_time` | `DATETIME2(6)` | YES | `scheduled_pickup_at` |
+| 9 | `promised_date` | `DATETIME2(6)` | YES | `promised_at` |
+| 10 | `picked_up_at` | `DATETIME2(6)` | YES | `picked_up_at` |
+| 11 | `at_port_at` | `DATETIME2(6)` | YES | `at_port_at` |
+| 12 | `customs_at` | `DATETIME2(6)` | YES | `customs_at` |
+| 13 | `out_for_delivery_at` | `DATETIME2(6)` | YES | `out_for_delivery_at` |
+| 14 | `delivered_at` | `DATETIME2(6)` | YES | `delivered_at` |
+| 15 | `current_status` | `NVARCHAR(64)` | YES | `current_status` |
+| 16 | `is_delivered` | `INT` | NO | `is_delivered` (`0` or `1`) |
+
+### 3.2 Dimension Tables (`REPLICATE` in `lct_dw`)
+- `raw.carriers`: `carrier_id` (`NVARCHAR(32)`, NOT NULL), `name` (`NVARCHAR(128)`, NOT NULL)
+- `raw.ports`: `port_id` (`NVARCHAR(32)`, NOT NULL), `name` (`NVARCHAR(128)`, NOT NULL), `country` (`NVARCHAR(16)`, NULL), `lat` (`FLOAT`, NULL), `lon` (`FLOAT`, NULL)
+
+---
+
+## 4. Seam 4: KPI Mart Definitions (Role 4 dbt ↔ Role 5 QA)
+
+| Mart Model | Grain | KPI Definition |
+|---|---|---|
+| `mart_on_time_delivery` | `delivery_month` | `on_time_shipments` (`delivered_at <= promised_at`) / `delivered_shipments` × 100 (`on_time_delivery_pct`, 0–100) + avg delay hours |
+| `mart_port_dwell_time` | `port_month`, `origin_port_id` | Avg, min, max hours between `at_port_at` → `customs_at` |
+| `mart_customs_time` | `customs_month`, `origin_port_id` | Avg, min, max hours between `customs_at` → `out_for_delivery_at` |
+| `mart_carrier_scorecards` | `scorecard_month`, `carrier_id`, `lane` | Monthly carrier performance by lane (≥ 3 months history): On-Time %, Port Dwell, Customs Time, Total Transit Time |
