@@ -1,6 +1,6 @@
 # Logistics Control Tower — Cross-Team Data Contract
 
-> **Status:** Locked Baseline for Week 2 Integration (pending Role 1/2/3/5 sign-off)  
+> **Status:** Draft / Proposed Baseline — pending Role 1/2/3/5 sign-off  
 > **Owner:** Role 4 (Synapse + dbt) & Role 5 (Data Contract + SQL + QA)  
 > **Storage Account:** `adlslogisticsdepi19` (`https://adlslogisticsdepi19.dfs.core.windows.net/`)
 
@@ -10,12 +10,13 @@
 
 | Stream | ADLS / Local Path | Format | Required Fields |
 |---|---|---|---|
-| **Status Events** | `stream/events/` (`events_*.json`) | JSON Lines | `event_id` (or deterministic hash of `shipment_id + status + event_time`), `shipment_id`, `status`, `event_time`, `ingest_time`, `location` (optional/agreed) |
+| **Status Events** | `stream/events/` (`events_*.json`) | JSON Lines | **Currently emitted by `simulator/generate.py`:** `shipment_id`, `status`, `event_time`, `ingest_time`<br>**Proposed Week 2 additions:** `event_id` (or deterministic hash of `shipment_id + status + event_time`), `location` |
 | **GPS Pings** | `stream/gps/` (`gps_*.json`) | JSON Lines | `shipment_id`, `lat`, `lon`, `speed_kmh`, `ping_time`, `ingest_time` |
 
 **Alignment Notes:**
 - Valid `status` enum: `picked_up`, `at_port`, `customs`, `out_for_delivery`, `delivered`.
-- Role 1 & Role 2 must confirm whether `bronze/status_events` or `stream/events/` is the canonical streaming input path and ensure `event_id` is either emitted by `simulator/generate.py` or deterministically derived in Spark before `.dropDuplicates(["event_id"])`.
+- `simulator/generate.py` currently emits `shipment_id`, `status`, `event_time`, and `ingest_time` to `stream/events/`. `event_id` and `location` are proposed Week 2 additions; until `simulator/generate.py` emits `event_id`, Spark Streaming (Role 2) should derive a deterministic `event_id` before `.dropDuplicates(["event_id"])`.
+- If Role 1 & Role 2 adopt `bronze/status_events` as an ADLS landing path, keep `stream/events/` as the Simulator's local/canonical output path unless both roles update `simulator/generate.py` and the streaming consumer together.
 
 ---
 
@@ -28,6 +29,7 @@
 | `silver/shipment_events` | `https://adlslogisticsdepi19.dfs.core.windows.net/silver/shipment_events/` | `dbo.vw_shipment_events_live` | Append/deduped event log keyed by `event_id` |
 
 **Role 5 Exception Rules (consuming Role 4 Serverless Views, never raw paths):**
+- **At risk:** `vw_shipment_status_live` where `status <> 'delivered'` and `ETA > promised_date`.
 - **Stuck Shipment:** `vw_shipment_status_live` where `status <> 'delivered'` and elapsed hours since `event_time` > `48h`.
 - **Silent GPS:** `vw_last_ping_live` joined with active shipments where elapsed hours since `ping_time` > `6h`.
 
@@ -60,8 +62,8 @@
 | 16 | `is_delivered` | `INT` | NO | `is_delivered` (`0` or `1`) |
 
 ### 3.2 Dimension Tables (`REPLICATE` in `lct_dw`)
-- `raw.carriers`: `carrier_id` (`NVARCHAR(32)`, NOT NULL), `name` (`NVARCHAR(128)`, NOT NULL)
-- `raw.ports`: `port_id` (`NVARCHAR(32)`, NOT NULL), `name` (`NVARCHAR(128)`, NOT NULL), `country` (`NVARCHAR(16)`, NULL), `lat` (`FLOAT`, NULL), `lon` (`FLOAT`, NULL)
+- `gold/dim_carriers/*.parquet` → `raw.carriers`: `carrier_id` (`NVARCHAR(32)`, NOT NULL), `name` (`NVARCHAR(128)`, NOT NULL)
+- `gold/dim_ports/*.parquet` → `raw.ports`: `port_id` (`NVARCHAR(32)`, NOT NULL), `name` (`NVARCHAR(128)`, NOT NULL), `country` (`NVARCHAR(16)`, NULL), `lat` (`FLOAT`, NULL), `lon` (`FLOAT`, NULL)
 
 ---
 

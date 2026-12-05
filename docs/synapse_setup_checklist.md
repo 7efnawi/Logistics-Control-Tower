@@ -51,7 +51,7 @@
      | **Role 4 (Synapse + dbt & Lead)** | 7efnawi | `Storage Blob Data Contributor` | `Synapse Administrator` | **Done** |
      | **Role 5 (Data Contract + SQL + QA)** | Member 5 | `Storage Blob Data Contributor` | `Synapse SQL Administrator` | Pending email |
 
-   - **PR #2 Gate (`feature/spark-streaming`):** Before merging to `main`, verify Simulator compatibility (`stream/events/` + `event_id` / `location`), `.dropDuplicates(["event_id"])`, and `PYSPARK_PYTHON` per [role2_spark_streaming_tasks.md](../dbt/role2_spark_streaming_tasks.md).
+   - **PR #2 Gate (`feature/spark-streaming`):** Before merging to `main`, verify Simulator compatibility (`stream/events/` + proposed `event_id` / `location` additions), `.dropDuplicates(["event_id"])`, and `PYSPARK_PYTHON` per [data_contract.md](./data_contract.md).
 
 ---
 
