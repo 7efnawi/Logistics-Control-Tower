@@ -41,9 +41,17 @@
    - Networking: public access enabled during dev.
 2. **Storage & Studio Permissions**:
    - `adlslogisticsdepi19` → `Access Control (IAM)` → **`Storage Blob Data Contributor`** granted to `synapse-logistics-depi19` Managed Identity (**Done**).
-   - **Pending (when teammates share emails):**
-     - Grant **`Storage Blob Data Contributor`** on `adlslogisticsdepi19` to all 5 team members.
-     - Inside **Synapse Studio → Manage → Access control**, grant **`Synapse Administrator`** (or SQL/Spark roles) to the team.
+   - **Team Member IAM Matrix (complete when teammates share Azure emails):**
+
+     | Role | Member | ADLS Gen2 (`adlslogisticsdepi19` IAM) | Synapse Studio (`Manage -> Access control`) | Status |
+     |---|---|---|---|---|
+     | **Role 1 (Simulator + Airflow)** | Nourhan | `Storage Blob Data Contributor` | `Synapse SQL Administrator` / `Spark` | Pending email |
+     | **Role 2 (Spark Streaming)** | Abdelrahman | `Storage Blob Data Contributor` | `Synapse Administrator` / `Spark` | Pending email |
+     | **Role 3 (Spark Batch & ETA)** | Member 3 | `Storage Blob Data Contributor` | `Synapse Administrator` / `Spark` | Pending email |
+     | **Role 4 (Synapse + dbt & Lead)** | 7efnawi | `Storage Blob Data Contributor` | `Synapse Administrator` | **Done** |
+     | **Role 5 (Data Contract + SQL + QA)** | Member 5 | `Storage Blob Data Contributor` | `Synapse SQL Administrator` | Pending email |
+
+   - **PR #2 Gate (`feature/spark-streaming`):** Before merging to `main`, verify Simulator compatibility (`stream/events/` + proposed `event_id` / `location` additions), `.dropDuplicates(["event_id"])`, and `PYSPARK_PYTHON` per [data_contract.md](./data_contract.md).
 
 ---
 
