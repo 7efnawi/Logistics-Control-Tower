@@ -2,7 +2,9 @@
 -- Synapse Serverless SQL Pool (Built-in): Smoke-Test & Seam Validation
 -- Prerequisite: Run sql/synapse/01_serverless_views.sql after Role 2 writes
 --               Delta tables to adlslogisticsdepi19/silver/*.
--- Cost: Built-in Serverless SQL ($0 idle; scans only Delta metadata/TOP rows).
+-- Cost: Built-in Serverless SQL ($0 idle). Metadata & TOP 5 checks are small,
+--       while COUNT(*) and exception-count aggregate checks scan data columns;
+--       scan cost depends on Delta data volume.
 -- =============================================================================
 
 USE lct_live;
@@ -42,7 +44,7 @@ GO
 SELECT COUNT(*) AS stuck_over_48h_count
 FROM dbo.vw_shipment_status_live
 WHERE status <> 'delivered'
-  AND DATEDIFF(HOUR, CAST(event_time AS DATETIME2), SYSUTCDATETIME()) > 48;
+  AND CAST(event_time AS DATETIME2) < DATEADD(HOUR, -48, SYSUTCDATETIME());
 GO
 
 SELECT COUNT(*) AS silent_over_6h_count
@@ -50,5 +52,5 @@ FROM dbo.vw_last_ping_live AS p
 JOIN dbo.vw_shipment_status_live AS s
   ON p.shipment_id = s.shipment_id
 WHERE s.status <> 'delivered'
-  AND DATEDIFF(HOUR, CAST(p.ping_time AS DATETIME2), SYSUTCDATETIME()) > 6;
+  AND CAST(ping_time AS DATETIME2) < DATEADD(HOUR, -6, SYSUTCDATETIME());
 GO

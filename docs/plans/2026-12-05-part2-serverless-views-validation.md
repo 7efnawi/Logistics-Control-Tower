@@ -33,8 +33,8 @@
   1. Metadata check on `sys.views` for all 3 views.
   2. Row count & `TOP 5` check for each view.
   3. Role 5 seam dry-run checks:
-     - Active shipments stuck > 48h (`status <> 'delivered'` and `DATEDIFF(HOUR, event_time, SYSUTCDATETIME()) > 48`)
-     - Silent GPS > 6h (`DATEDIFF(HOUR, ping_time, SYSUTCDATETIME()) > 6`)
+     - Active shipments stuck > 48h (`status <> 'delivered'` and `CAST(event_time AS DATETIME2) < DATEADD(HOUR, -48, SYSUTCDATETIME())`)
+     - Silent GPS > 6h (`CAST(ping_time AS DATETIME2) < DATEADD(HOUR, -6, SYSUTCDATETIME())`)
 - [ ] **Step 2: Verify `01b_validate_serverless_views.sql` matches `01_serverless_views.sql` and `docs/data_contract.md`**
   Confirm database name (`lct_live`), view names (`dbo.vw_shipment_status_live`, `dbo.vw_last_ping_live`, `dbo.vw_shipment_events_live`), and column names (`shipment_id`, `status`, `event_time`, `ping_time`).
 
