@@ -16,6 +16,8 @@ from airflow.operators.empty import EmptyOperator
 from airflow.operators.python import BranchPythonOperator, PythonOperator
 from airflow.utils import timezone
 
+from alert_utils import send_alert_email
+
 # Default fallback values (resolved at task runtime, never at DAG parse time)
 DEFAULT_STREAM_OUTPUT_PATH = "/opt/airflow/data/silver/shipment_status"
 # For a 24/7 local Spark stream, launch detached so the Airflow worker is not blocked.
@@ -44,8 +46,16 @@ def check_stream_health():
 
 
 def send_alert(**context):
-    # TODO: replace with email / Slack / Teams
-    print("ALERT: stream was down and has been restarted at", timezone.utcnow().isoformat())
+    now = timezone.utcnow().isoformat()
+    print("ALERT: stream was down and has been restarted at", now)
+    send_alert_email(
+        subject="[Logistics Control Tower] Stream was down and has been restarted",
+        html_content=(
+            "<p>The stream supervisor found no fresh output and ran the restart command.</p>"
+            f"<p>Time (UTC): {now}</p>"
+            f"<p>DAG run: {context.get('run_id', 'n/a')}</p>"
+        ),
+    )
 
 
 with DAG(
