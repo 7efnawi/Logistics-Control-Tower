@@ -2,7 +2,9 @@
 -- Synapse Serverless SQL Pool (Built-in): Smoke-Test & Seam Validation
 -- Prerequisite: Run sql/synapse/01_serverless_views.sql after Role 2 writes
 --               Delta tables to adlslogisticsdepi19/silver/*.
--- Cost: Built-in Serverless SQL ($0 idle; scans only Delta metadata/TOP rows).
+-- Cost: Built-in Serverless SQL ($0 idle). Metadata & TOP 5 checks are small,
+--       while COUNT(*) and exception-count aggregate checks scan data columns;
+--       scan cost depends on Delta data volume.
 -- =============================================================================
 
 USE lct_live;

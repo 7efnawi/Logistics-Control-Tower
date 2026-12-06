@@ -1,7 +1,8 @@
 """
 DAG 2: Daily batch
 refresh master data -> load daily facts to the Dedicated pool -> dbt run -> dbt test
-Each command is a placeholder; replace when the owners finish their parts.
+Each command runs its owner's component: simulator refresh, Spark daily_facts, local DuckDB /
+Synapse dedicated-pool load, then dbt run + dbt test.
 """
 from datetime import datetime, timedelta
 
