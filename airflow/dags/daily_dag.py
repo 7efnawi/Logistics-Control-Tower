@@ -19,7 +19,30 @@ with DAG(
 ) as dag:
     refresh_master = BashOperator(
         task_id="refresh_master_data",
-        bash_command="echo 'TODO: reload carriers/ports/shipments (batch files)'",
+        # Local mode requires simulator master JSON files under <data>/bronze/batch/.
+        # Synapse mode logs local files if present, or skips so ADLS/lct_dw runs proceed.
+        bash_command=(
+            "set -euo pipefail; "
+            "TARGET='{{ var.value.get(\"dbt_target\", \"local\") }}'; "
+            "BATCH_DIR=\"${TOWER_DATA_DIR:-/opt/airflow/data}/bronze/batch\"; "
+            "case \"$TARGET\" in "
+            "  local|synapse) ;; "
+            "  *) echo \"ERROR: Invalid dbt_target '$TARGET' (expected 'local' or 'synapse').\" >&2; exit 1 ;; "
+            "esac; "
+            "for stem in carriers ports shipments; do "
+            "  file=\"$BATCH_DIR/$stem.json\"; "
+            "  if [ ! -s \"$file\" ]; then "
+            "    if [ \"$TARGET\" = 'local' ]; then "
+            "      echo \"ERROR: missing or empty $file (run simulator/generate.py first)\" >&2; "
+            "      exit 1; "
+            "    fi; "
+            "    echo \"INFO: dbt_target=synapse — skipping missing local $BATCH_DIR (ADLS/lct_dw mode).\"; "
+            "    exit 0; "
+            "  fi; "
+            "  echo \"$stem.json OK ($(wc -l < \"$file\") rows)\"; "
+            "done; "
+            "echo 'master data present'"
+        ),
     )
     daily_facts = BashOperator(
         task_id="build_daily_facts",

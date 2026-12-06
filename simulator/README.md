@@ -19,7 +19,7 @@ By default the output goes to the data folder: `$TOWER_DATA_DIR` if set, otherwi
 Everything is written under `<out>/bronze/` (the layout in `docs/data_contract.md`, Seam 1), so the
 simulator, `scripts/load_local_sample.py`, `spark/eta_job.py` and `spark/stream_job.py` work together
 with no `--out` flag. Do not pass `--out data/bronze` (that would create `data/bronze/bronze/`).
-Delete the folder (or use another `--out`) between runs so runs do not mix.
+For an isolated run, use a fresh `--out` folder and set `TOWER_DATA_DIR` to that folder before running `scripts/load_local_sample.py` or `spark/eta_job.py` (and `DUCKDB_PATH=<out>/local_warehouse.duckdb` for `dbt`); deleting only `<out>/bronze/` does not reset downstream state such as the `silver/` Delta tables.
 
 ## Output
 
