@@ -1,19 +1,22 @@
 """
-Spark Structured Streaming job: آخر GPS ping لكل شحنة -> silver/last_ping
-MERGE بالـ shipment_id، والتحديث بس لو الـ ping الجديد أحدث (ping_time).
-Run: python gps_job.py
+Spark Structured Streaming job: Bronze GPS pings -> Silver last_ping.
+
+Maintains one row per shipment_id with the latest ping_time, rejecting null keys
+and out-of-order late pings while writing atomically via Delta MERGE.
 """
-import threading
-import time
-from datetime import datetime, timezone
+from pathlib import Path
 
 from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, Window
 from pyspark.sql import functions as F
-from pyspark.sql.types import StructType, StructField, StringType, TimestampType, DoubleType
+from pyspark.sql.types import DoubleType, StringType, StructField, StructType, TimestampType
 
-import config
-from spark_session import get_spark
+try:
+    from spark import config
+    from spark.spark_session import ensure_delta_table, get_spark, heartbeat_loop
+except ImportError:  # pragma: no cover - direct script execution from inside spark/
+    import config
+    from spark_session import ensure_delta_table, get_spark, heartbeat_loop
 
 GPS_SCHEMA = StructType([
     StructField("shipment_id", StringType(), False),
@@ -24,75 +27,84 @@ GPS_SCHEMA = StructType([
     StructField("ingest_time", TimestampType(), True),
 ])
 
-LAST_PING_SCHEMA = StructType([
-    StructField("shipment_id", StringType(), False),
-    StructField("lat", DoubleType(), True),
-    StructField("lon", DoubleType(), True),
-    StructField("speed_kmh", DoubleType(), True),
-    StructField("ping_time", TimestampType(), True),
-])
+LAST_PING_SCHEMA = GPS_SCHEMA
 
 
 def ensure_table(spark) -> None:
-    if not DeltaTable.isDeltaTable(spark, str(config.SILVER_LAST_PING)):
-        (spark.createDataFrame([], LAST_PING_SCHEMA).write.format("delta")
-         .mode("overwrite").save(str(config.SILVER_LAST_PING)))
+    """Create the empty silver/last_ping Delta table if missing."""
+    ensure_delta_table(spark, config.SILVER_LAST_PING, LAST_PING_SCHEMA)
 
 
 def latest_per_shipment(df: DataFrame) -> DataFrame:
-    w = Window.partitionBy("shipment_id").orderBy(F.col("ping_time").desc())
-    return (df.withColumn("rn", F.row_number().over(w))
-              .filter(F.col("rn") == 1)
-              .drop("rn"))
+    """Pick a single latest ping per shipment_id with deterministic tie-breakers."""
+    order_cols = [F.col("ping_time").desc_nulls_last()]
+    if "ingest_time" in df.columns:
+        order_cols.append(F.col("ingest_time").desc_nulls_last())
+    order_cols.extend([
+        F.col("lat").desc_nulls_last(),
+        F.col("lon").desc_nulls_last(),
+        F.col("speed_kmh").desc_nulls_last(),
+    ])
+    w = Window.partitionBy("shipment_id").orderBy(*order_cols)
+    return (
+        df.withColumn("rn", F.row_number().over(w))
+        .filter(F.col("rn") == 1)
+        .drop("rn")
+    )
 
 
 def process_batch(batch_df: DataFrame, batch_id: int) -> None:
+    """Upsert latest valid GPS pings per shipment_id into silver/last_ping."""
+    if batch_df.isEmpty():
+        return
+
     spark = batch_df.sparkSession
-    batch_df = batch_df.persist()
-    try:
-        latest = latest_per_shipment(batch_df.select(
-            "shipment_id", "lat", "lon", "speed_kmh", "ping_time"))
-        (DeltaTable.forPath(spark, str(config.SILVER_LAST_PING)).alias("t")
-            .merge(latest.alias("s"), "t.shipment_id = s.shipment_id")
-            .whenMatchedUpdate(
-                condition=("s.ping_time IS NOT NULL AND "
-                           "(t.ping_time IS NULL OR s.ping_time > t.ping_time)"),
-                set={"lat": "s.lat", "lon": "s.lon",
-                     "speed_kmh": "s.speed_kmh", "ping_time": "s.ping_time"})
-            .whenNotMatchedInsertAll()
-            .execute())
-        print(f"[gps batch {batch_id}] {datetime.now(timezone.utc).isoformat()}")
-    finally:
-        batch_df.unpersist()
+    ping_cols = [field.name for field in LAST_PING_SCHEMA.fields]
+    valid_pings = (
+        batch_df.select(*ping_cols)
+        .filter(F.col("shipment_id").isNotNull() & F.col("ping_time").isNotNull())
+    )
+    if valid_pings.isEmpty():
+        return
 
-
-def heartbeat_loop(query, every_seconds: int = 30) -> None:
-    config.HEARTBEAT_GPS.parent.mkdir(parents=True, exist_ok=True)
-    while query.isActive:
-        config.HEARTBEAT_GPS.write_text(
-            datetime.now(timezone.utc).isoformat(), encoding="utf-8")
-        time.sleep(every_seconds) 
+    latest = latest_per_shipment(valid_pings)
+    (
+        DeltaTable.forPath(spark, config.to_spark_uri(config.SILVER_LAST_PING)).alias("t")
+        .merge(latest.alias("s"), "t.shipment_id = s.shipment_id")
+        .whenMatchedUpdate(
+            condition="s.ping_time IS NOT NULL AND (t.ping_time IS NULL OR s.ping_time > t.ping_time)",
+            set={
+                "lat": "s.lat",
+                "lon": "s.lon",
+                "speed_kmh": "s.speed_kmh",
+                "ping_time": "s.ping_time",
+                "ingest_time": "s.ingest_time",
+            },
+        )
+        .whenNotMatchedInsertAll()
+        .execute()
+    )
 
 
 def main() -> None:
-    spark = get_spark()
+    """Start the GPS streaming job and keep its supervisor heartbeat refreshed."""
+    spark = get_spark("gps-streaming")
     ensure_table(spark)
+    if not config.is_remote_uri(config.BRONZE_GPS):
+        Path(config.BRONZE_GPS).mkdir(parents=True, exist_ok=True)
 
-    config.BRONZE_GPS.mkdir(parents=True, exist_ok=True)
-    stream = (spark.readStream
-              .schema(GPS_SCHEMA)
-              .option("maxFilesPerTrigger", 50)
-              .json(str(config.BRONZE_GPS)))
-
-    query = (stream.writeStream
-             .foreachBatch(process_batch)
-             .option("checkpointLocation", str(config.CHECKPOINT_GPS))
-             .trigger(processingTime="10 seconds")
-             .start())
-
-    threading.Thread(target=heartbeat_loop, args=(query,), daemon=True).start()
-    print("gps stream started. Ctrl+C to stop.")
-    query.awaitTermination()
+    stream = (
+        spark.readStream.schema(GPS_SCHEMA)
+        .option("maxFilesPerTrigger", 50)
+        .json(config.to_spark_uri(config.BRONZE_GPS))
+    )
+    query = (
+        stream.writeStream.foreachBatch(process_batch)
+        .option("checkpointLocation", config.to_spark_uri(config.CHECKPOINT_GPS))
+        .trigger(processingTime="5 seconds")
+        .start()
+    )
+    heartbeat_loop(query, config.HEARTBEAT_GPS, every_seconds=30)
 
 
 if __name__ == "__main__":

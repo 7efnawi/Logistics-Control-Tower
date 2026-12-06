@@ -2,7 +2,7 @@
 
 **Owner:** Person 2 (Spark Streaming)
 **Branch:** `feature/spark-streaming`
-**Status:** Done. Tests passing (4/4). Stream verified end-to-end on a local machine.
+**Status:** Verified. Tests cover status streaming, GPS pings, dedupe, late/null guards, and safety checks.
 
 ---
 
@@ -20,12 +20,15 @@
 ```
 Logistics-Control-Tower/
 └── spark/
-    ├── config.py            # كل المسارات في مكان واحد
-    ├── spark_session.py     # إنشاء SparkSession مع Delta
-    ├── stream_job.py        # الـ stream الرئيسي
+    ├── config.py            # مسارات streaming متوافقة مع batch_config و data_contract
+    ├── spark_session.py     # إنشاء SparkSession مع Delta + ensure_delta_table + heartbeat_loop
+    ├── stream_job.py        # stream الأحداث الحية -> shipment_events + shipment_status
+    ├── gps_job.py           # stream الـ GPS pings -> silver/last_ping
+    ├── check_counts.py      # عدّ صفوف جداول Silver
+    ├── verify_status.py     # التحقق من تطابق shipment_status مع أحدث event
     ├── README.md            # خطوات التشغيل السريعة
     ├── tools/
-    │   └── emit_events.py   # أداة تكتب event تجريبي في bronze
+    │   └── emit_events.py   # أداة تكتب event تجريبي في bronze/stream/events
     └── tests/
         └── test_late_events.py
 ```
@@ -41,8 +44,9 @@ Logistics-Control-Tower/
   "event_id": "e1",
   "shipment_id": "S001",
   "status": "picked_up",
-  "event_time": "2026-11-20T08:00:00",
-  "location": "Alexandria"
+  "event_time": "2026-11-20T08:00:00Z",
+  "location": "Alexandria",
+  "ingest_time": "2026-11-20T08:00:05Z"
 }
 ```
 
@@ -53,25 +57,26 @@ Logistics-Control-Tower/
 | `status` | string | `picked_up` / `at_port` / `customs` / `out_for_delivery` / `delivered` |
 | `event_time` | timestamp | وقت حدوث الحدث فعلاً (مش وقت وصوله) |
 | `location` | string | مكان الحدث |
+| `ingest_time` | timestamp | وقت وصول الحدث للـ Bronze (مطلوب في `eta_job.py` و `docs/data_contract.md`) |
 
 ---
 
 ## 4. الـ Flow
 
 ```
-bronze/status_events/*.json   (من الـ Simulator)
+bronze/stream/events/*.json   (من الـ Simulator)
         │
         ▼  readStream (schema ثابت، maxFilesPerTrigger=50)
         │
-        ▼  foreachBatch(process_batch)  ── كل micro-batch (كل 10 ثواني)
+        ▼  foreachBatch(process_batch)  ── كل micro-batch (كل 5 ثواني)
         │
-        ├─► 1. MERGE → silver/shipment_events   (dedupe على event_id)
+        ├─► 1. MERGE → silver/shipment_events   (in-batch + cross-batch dedupe على event_id)
         │
-        ├─► 2. latest_per_shipment(batch)        (أحدث event لكل شحنة داخل الـ batch)
+        ├─► 2. latest_per_shipment(batch)        (أحدث event_time صالح لكل شحنة)
         │
-        └─► 3. MERGE → silver/shipment_status    (update فقط لو event_time أحدث)
+        └─► 3. MERGE → silver/shipment_status    (update فقط لو event_time أحدث أو target كان NULL)
 
-heartbeat thread ──► _heartbeat/stream_job.txt   (كل 30 ثانية)
+heartbeat loop ──► _heartbeat/stream_job.txt   (كل 30 ثانية)
 ```
 
 ---
@@ -127,8 +132,7 @@ MERGE على `event_id` في جدول الـ events بيضمن إن نفس ال�
 
 **تشغيل:**
 ```powershell
-cd spark
-python -m pytest tests/ -v
+.\.venv\Scripts\pytest.exe spark/tests/test_late_events.py -v
 ```
 
 ---

@@ -1,33 +1,33 @@
 """
-Spark Structured Streaming job: keeps live shipment status up to date.
+Spark Structured Streaming job: Bronze status events -> Silver shipment_events + shipment_status.
 
-Flow per micro-batch (inside foreachBatch):
-  1. MERGE every new event into silver/shipment_events (dedupe by event_id)
-  2. Keep only the latest event per shipment inside the batch
-  3. MERGE that into silver/shipment_status, updating ONLY if the new event is newer
-     (this is what stops a late event from pushing a shipment backwards)
-
-Run:  python stream_job.py
+Guarantees:
+1. Event log (silver/shipment_events): deduplicated on event_id (in-batch + MERGE).
+2. Current status (silver/shipment_status): late events never overwrite newer state,
+   and malformed null-key / null-timestamp events never freeze status.
+3. Restart safety: Delta checkpointing + atomic local heartbeat.
 """
-import threading
-import time
-from datetime import datetime, timezone
+from pathlib import Path
 
 from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, Window
 from pyspark.sql import functions as F
-from pyspark.sql.types import StructType, StructField, StringType, TimestampType
+from pyspark.sql.types import StringType, StructField, StructType, TimestampType
 
-import config
-from spark_session import get_spark
+try:
+    from spark import config
+    from spark.spark_session import ensure_delta_table, get_spark, heartbeat_loop
+except ImportError:  # pragma: no cover - direct script execution from inside spark/
+    import config
+    from spark_session import ensure_delta_table, get_spark, heartbeat_loop
 
-# ---- Contract with the simulator (person 1). Do not change without everyone agreeing.
 EVENT_SCHEMA = StructType([
     StructField("event_id", StringType(), False),
     StructField("shipment_id", StringType(), False),
     StructField("status", StringType(), True),
     StructField("event_time", TimestampType(), True),
     StructField("location", StringType(), True),
+    StructField("ingest_time", TimestampType(), True),
 ])
 
 STATUS_SCHEMA = StructType([
@@ -36,108 +36,108 @@ STATUS_SCHEMA = StructType([
     StructField("event_time", TimestampType(), True),
     StructField("location", StringType(), True),
     StructField("last_event_id", StringType(), True),
+    StructField("ingest_time", TimestampType(), True),
 ])
 
 
 def ensure_tables(spark) -> None:
-    """Create both Delta tables empty if they don't exist yet (required before the first MERGE)."""
-    if not DeltaTable.isDeltaTable(spark, str(config.SILVER_EVENTS)):
-        (spark.createDataFrame([], EVENT_SCHEMA).write.format("delta")
-         .mode("overwrite").save(str(config.SILVER_EVENTS)))
-    if not DeltaTable.isDeltaTable(spark, str(config.SILVER_STATUS)):
-        (spark.createDataFrame([], STATUS_SCHEMA).write.format("delta")
-         .mode("overwrite").save(str(config.SILVER_STATUS)))
+    """Create empty Silver Delta tables if missing."""
+    ensure_delta_table(spark, config.SILVER_EVENTS, EVENT_SCHEMA)
+    ensure_delta_table(spark, config.SILVER_STATUS, STATUS_SCHEMA)
 
 
 def latest_per_shipment(df: DataFrame) -> DataFrame:
-    """
-    If one batch has several events for the same shipment, keep only the newest one.
-    MERGE fails if the source has more than one row matching the same target row,
-    so this step is required.
-    """
-    w = Window.partitionBy("shipment_id").orderBy(
-        F.col("event_time").desc(), F.col("event_id").desc()
+    """Pick the single newest event per shipment in a micro-batch (avoiding MERGE ambiguity)."""
+    order_cols = [F.col("event_time").desc_nulls_last()]
+    if "ingest_time" in df.columns:
+        order_cols.append(F.col("ingest_time").desc_nulls_last())
+    order_cols.append(F.col("event_id").desc())
+    w = Window.partitionBy("shipment_id").orderBy(*order_cols)
+    return (
+        df.withColumn("rn", F.row_number().over(w))
+        .filter(F.col("rn") == 1)
+        .drop("rn")
     )
-    return (df.withColumn("rn", F.row_number().over(w))
-              .filter(F.col("rn") == 1)
-              .drop("rn"))
 
 
 def process_batch(batch_df: DataFrame, batch_id: int) -> None:
-    """Runs once per micro-batch. This is where all the logic lives."""
+    """Apply one micro-batch to shipment_events and shipment_status via idempotent Delta MERGE."""
+    if batch_df.isEmpty():
+        return
+
     spark = batch_df.sparkSession
-    batch_df = batch_df.persist()
+    event_cols = [field.name for field in EVENT_SCHEMA.fields]
+    valid_events = (
+        batch_df.select(*event_cols)
+        .filter(F.col("event_id").isNotNull() & F.col("shipment_id").isNotNull())
+    )
+    if valid_events.isEmpty():
+        return
+
+    # Order before dropDuplicates? Not critical because duplicate deliveries share event_id & event_time,
+    # and in-batch dedupe prevents Delta MERGE multiple-source-row errors.
+    deduped_events = valid_events.dropDuplicates(["event_id"]).persist()
     try:
-        # 1) Events table: insert only event_ids we haven't seen (safe to replay)
-        (DeltaTable.forPath(spark, str(config.SILVER_EVENTS)).alias("t")
-            .merge(batch_df.alias("s"), "t.event_id = s.event_id")
+        (
+            DeltaTable.forPath(spark, config.to_spark_uri(config.SILVER_EVENTS)).alias("t")
+            .merge(deduped_events.alias("s"), "t.event_id = s.event_id")
             .whenNotMatchedInsertAll()
-            .execute())
+            .execute()
+        )
 
-        # 2) One row per shipment inside this batch
-        latest = latest_per_shipment(batch_df)
+        status_candidates = deduped_events.filter(F.col("event_time").isNotNull())
+        if status_candidates.isEmpty():
+            return
 
-        # 3) Status table: update only when the incoming event is NEWER (late-event guard)
-        (DeltaTable.forPath(spark, str(config.SILVER_STATUS)).alias("t")
+        latest = latest_per_shipment(status_candidates)
+        (
+            DeltaTable.forPath(spark, config.to_spark_uri(config.SILVER_STATUS)).alias("t")
             .merge(latest.alias("s"), "t.shipment_id = s.shipment_id")
             .whenMatchedUpdate(
-                condition="s.event_time > t.event_time",
+                condition="s.event_time IS NOT NULL AND (t.event_time IS NULL OR s.event_time > t.event_time)",
                 set={
                     "status": "s.status",
                     "event_time": "s.event_time",
                     "location": "s.location",
                     "last_event_id": "s.event_id",
+                    "ingest_time": "s.ingest_time",
                 },
             )
-            .whenNotMatchedInsert(values={
-                "shipment_id": "s.shipment_id",
-                "status": "s.status",
-                "event_time": "s.event_time",
-                "location": "s.location",
-                "last_event_id": "s.event_id",
-            })
-            .execute())
-
-        print(f"[batch {batch_id}] processed at {datetime.now(timezone.utc).isoformat()}")
+            .whenNotMatchedInsert(
+                values={
+                    "shipment_id": "s.shipment_id",
+                    "status": "s.status",
+                    "event_time": "s.event_time",
+                    "location": "s.location",
+                    "last_event_id": "s.event_id",
+                    "ingest_time": "s.ingest_time",
+                }
+            )
+            .execute()
+        )
     finally:
-        batch_df.unpersist()
-
-
-def write_heartbeat() -> None:
-    """Tell the Airflow supervisor the job is alive, even when no new data arrives."""
-    config.HEARTBEAT.parent.mkdir(parents=True, exist_ok=True)
-    config.HEARTBEAT.write_text(datetime.now(timezone.utc).isoformat(), encoding="utf-8")
-
-
-def heartbeat_loop(query, every_seconds: int = 30) -> None:
-    """Runs in a background thread while the stream is active."""
-    while query.isActive:
-        write_heartbeat()
-        time.sleep(every_seconds)
+        deduped_events.unpersist()
 
 
 def main() -> None:
+    """Start the status streaming job and keep its supervisor heartbeat refreshed."""
     spark = get_spark()
     ensure_tables(spark)
+    if not config.is_remote_uri(config.BRONZE_EVENTS):
+        Path(config.BRONZE_EVENTS).mkdir(parents=True, exist_ok=True)
 
     stream = (
-        spark.readStream
-        .schema(EVENT_SCHEMA)                    # schema is required for file streams
+        spark.readStream.schema(EVENT_SCHEMA)
         .option("maxFilesPerTrigger", 50)
-        .json(str(config.BRONZE_EVENTS))
+        .json(config.to_spark_uri(config.BRONZE_EVENTS))
     )
-
     query = (
-        stream.writeStream
-        .foreachBatch(process_batch)
-        .option("checkpointLocation", str(config.CHECKPOINT))
-        .trigger(processingTime="10 seconds")
+        stream.writeStream.foreachBatch(process_batch)
+        .option("checkpointLocation", config.to_spark_uri(config.CHECKPOINT))
+        .trigger(processingTime="5 seconds")
         .start()
     )
-
-    threading.Thread(target=heartbeat_loop, args=(query,), daemon=True).start()
-    print("stream started. Ctrl+C to stop.")
-    query.awaitTermination()
+    heartbeat_loop(query, config.HEARTBEAT, every_seconds=30)
 
 
 if __name__ == "__main__":

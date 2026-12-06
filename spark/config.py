@@ -1,28 +1,43 @@
-"""
-All paths live here. Nobody hardcodes a path anywhere else.
+"""Shared paths for Spark streaming jobs, aligned with batch_config and docs/data_contract.md."""
+try:
+    from spark.batch_config import build_batch_paths, is_remote_uri, join_lakehouse_path, to_spark_uri
+except ImportError:  # pragma: no cover - direct script execution from inside spark/
+    from batch_config import build_batch_paths, is_remote_uri, join_lakehouse_path, to_spark_uri
 
-ROOT resolves to the repo root locally (spark/ -> repo) and to /opt/airflow
-inside the Airflow container (spark/ -> /opt/airflow), so the same code works in both.
-"""
-import os
-from pathlib import Path
+_PATHS = build_batch_paths()
 
-ROOT = Path(__file__).resolve().parents[1]
-DATA = Path(os.environ.get("TOWER_DATA_DIR", ROOT / "data"))
+ROOT = _PATHS.root
+DATA = _PATHS.data_dir
 
-# Input: JSON files written by generate.py (stream mode)
-BRONZE_EVENTS = DATA / "stream" / "events"
-BRONZE_GPS = DATA / "stream" / "gps"
+# Input: JSON Lines written by simulator/generate.py (stream mode)
+BRONZE_EVENTS = _PATHS.bronze_events_dir
+BRONZE_GPS = _PATHS.bronze_gps_dir
 
 # Output: Delta tables
-SILVER_EVENTS = DATA / "silver" / "shipment_events"   # every event, no duplicates
-SILVER_STATUS = DATA / "silver" / "shipment_status"   # one row per shipment, latest state
-SILVER_LAST_PING = DATA / "silver" / "last_ping"      # latest GPS ping per shipment
+SILVER_EVENTS = _PATHS.silver_shipment_events   # every event, deduplicated by event_id
+SILVER_STATUS = _PATHS.silver_shipment_status   # one row per shipment, latest state
+SILVER_LAST_PING = _PATHS.silver_last_ping      # one row per shipment, latest GPS ping
 
 # Stream bookkeeping (one checkpoint per streaming job)
-CHECKPOINT = DATA / "_checkpoints" / "status"
-CHECKPOINT_GPS = DATA / "_checkpoints" / "gps"
+CHECKPOINT = join_lakehouse_path(DATA, "_checkpoints", "status")
+CHECKPOINT_GPS = join_lakehouse_path(DATA, "_checkpoints", "gps")
 
-# "I'm alive" files for the Airflow supervisor (one per job)
-HEARTBEAT = DATA / "_heartbeat" / "stream_job.txt"
-HEARTBEAT_GPS = DATA / "_heartbeat" / "gps_job.txt"
+# Heartbeat files for the stream supervisor (one per job)
+HEARTBEAT = join_lakehouse_path(DATA, "_heartbeat", "stream_job.txt")
+HEARTBEAT_GPS = join_lakehouse_path(DATA, "_heartbeat", "gps_job.txt")
+
+__all__ = [
+    "BRONZE_EVENTS",
+    "BRONZE_GPS",
+    "CHECKPOINT",
+    "CHECKPOINT_GPS",
+    "DATA",
+    "HEARTBEAT",
+    "HEARTBEAT_GPS",
+    "ROOT",
+    "SILVER_EVENTS",
+    "SILVER_LAST_PING",
+    "SILVER_STATUS",
+    "is_remote_uri",
+    "to_spark_uri",
+]
