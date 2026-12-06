@@ -331,6 +331,57 @@ def enrich_shipment_status(
         .otherwise(F.lit(False))
     )
 
+    baseline_speed = float(speed_lookup.default_speed_kmh)
+    overrun_hours = (eta_col.cast("double") - F.col("promised_date").cast("double")) / F.lit(3600.0)
+    sla_pts = (
+        F.when(eta_col.isNull() | F.col("promised_date").isNull(), F.lit(0.0))
+        .when(overrun_hours > F.lit(0.0), F.least(F.lit(50.0), F.lit(30.0) + overrun_hours * F.lit(1.5)))
+        .when(overrun_hours > F.lit(-12.0), ((F.lit(12.0) + overrun_hours) / F.lit(12.0)) * F.lit(15.0))
+        .otherwise(F.lit(0.0))
+    )
+
+    dwell_hours = F.greatest(
+        F.lit(0.0),
+        (ref_time.cast("double") - F.col("event_time").cast("double")) / F.lit(3600.0),
+    )
+    is_port_or_customs = F.col("status").isin("at_port", "customs")
+    dwell_pts = (
+        F.when(ref_time.isNull() | F.col("event_time").isNull(), F.lit(0.0))
+        .when(is_port_or_customs & (dwell_hours >= F.lit(48.0)), F.lit(30.0))
+        .when(
+            is_port_or_customs & (dwell_hours >= F.lit(24.0)),
+            F.lit(15.0) + ((dwell_hours - F.lit(24.0)) / F.lit(24.0)) * F.lit(15.0),
+        )
+        .when(
+            is_port_or_customs & (dwell_hours >= F.lit(12.0)),
+            ((dwell_hours - F.lit(12.0)) / F.lit(12.0)) * F.lit(15.0),
+        )
+        .when((~is_port_or_customs) & (dwell_hours >= F.lit(48.0)), F.lit(25.0))
+        .when(
+            (~is_port_or_customs) & (dwell_hours >= F.lit(24.0)),
+            ((dwell_hours - F.lit(24.0)) / F.lit(24.0)) * F.lit(25.0),
+        )
+        .otherwise(F.lit(0.0))
+    )
+
+    speed_pts = (
+        F.when(
+            avg_speed.isNotNull() & (avg_speed > F.lit(0.0)) & (avg_speed < F.lit(baseline_speed)),
+            F.least(F.lit(20.0), ((F.lit(baseline_speed) - avg_speed) / F.lit(baseline_speed)) * F.lit(60.0)),
+        )
+        .otherwise(F.lit(0.0))
+    )
+
+    risk_score_col = (
+        F.when(F.col("status") == F.lit("delivered"), F.lit(0))
+        .otherwise(
+            F.least(
+                F.lit(100),
+                F.greatest(F.lit(0), F.bround(sla_pts + dwell_pts + speed_pts, 0).cast("int")),
+            )
+        )
+    )
+
     return joined.select(
         "shipment_id",
         "status",
@@ -340,6 +391,7 @@ def enrich_shipment_status(
         avg_speed.alias("avg_speed_kmh"),
         eta_col.alias("ETA"),
         at_risk_col.alias("at_risk"),
+        risk_score_col.alias("delay_risk_score"),
     )
 
 
@@ -358,6 +410,7 @@ def upsert_shipment_status(
             "at_risk": "s.at_risk",
             "promised_date": "s.promised_date",
             "avg_speed_kmh": "s.avg_speed_kmh",
+            "delay_risk_score": "s.delay_risk_score",
         }
         if sync_status:
             update_cols["status"] = "CASE WHEN t.event_time IS NULL OR s.event_time >= t.event_time THEN s.status ELSE t.status END"

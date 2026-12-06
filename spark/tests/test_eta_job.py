@@ -9,6 +9,7 @@ from pyspark.sql import functions as F
 
 from spark.batch_config import DEFAULT_SPEED_KMH, get_batch_spark, to_spark_uri
 from spark.eta_job import run_eta_job
+from spark.eta_math import compute_delay_risk_score
 
 
 @pytest.fixture(scope="module")
@@ -81,10 +82,11 @@ def test_active_and_delivered_eta_at_risk_before_promised_date(spark, tmp_path: 
 
     assert set(result.keys()) == {"S000001", "S000002"}
 
-    # Delivered shipment must never be flagged at risk and has null ETA
+    # Delivered shipment must never be flagged at risk and has null ETA and 0 risk score
     assert result["S000001"]["status"] == "delivered"
     assert result["S000001"]["at_risk"] is False
     assert result["S000001"]["ETA"] is None
+    assert result["S000001"]["delay_risk_score"] == 0
 
     # Active shipment flagged at_risk BEFORE promised_date (10:00Z < 13:00Z, ETA ~ 14:31Z)
     s2 = result["S000002"]
@@ -94,6 +96,16 @@ def test_active_and_delivered_eta_at_risk_before_promised_date(spark, tmp_path: 
     assert s2["ETA"] is not None
     assert s2["promised_date"] is not None
     assert s2["ETA"] > s2["promised_date"]
+    expected_s2_score = compute_delay_risk_score(
+        status="picked_up",
+        eta=s2["ETA"].astimezone(timezone.utc),
+        promised_date=s2["promised_date"].astimezone(timezone.utc),
+        ref_time="2026-12-01T10:00:00Z",
+        event_time=s2["event_time"].astimezone(timezone.utc),
+        avg_speed_kmh=s2["avg_speed_kmh"],
+    )
+    assert s2["delay_risk_score"] == expected_s2_score
+    assert 40 <= s2["delay_risk_score"] <= 100
 
 
 def test_missing_last_ping_and_unseen_carrier_lane_fallbacks(spark, tmp_path: Path):
@@ -304,8 +316,10 @@ def test_batch_mode_updates_delivered_status_and_inserts_new_shipments(spark, tm
     assert second_rows["S000030"]["status"] == "delivered"
     assert second_rows["S000030"]["at_risk"] is False
     assert second_rows["S000030"]["ETA"] is None
+    assert second_rows["S000030"]["delay_risk_score"] == 0
     assert second_rows["S000031"]["status"] == "picked_up"
     assert second_rows["S000031"]["at_risk"] is True
+    assert 0 < second_rows["S000031"]["delay_risk_score"] <= 100
 
 
 def test_run_eta_job_does_not_stop_active_caller_session(spark, tmp_path: Path):
