@@ -133,17 +133,78 @@ GO
 DROP TABLE raw.daily_shipment_facts_stg;
 GO
 
--- Optional dimension refresh when Role 3 writes Parquet dimensions to gold/:
-/*
-TRUNCATE TABLE raw.carriers;
-COPY INTO raw.carriers
-FROM 'https://adlslogisticsdepi19.dfs.core.windows.net/gold/dim_carriers/*.parquet'
-WITH (FILE_TYPE = 'PARQUET', CREDENTIAL = (IDENTITY = 'Managed Identity'));
+-- -----------------------------------------------------------------------------
+-- 4. Idempotent Staging-Swap Load for Dimension Tables (carriers & ports)
+-- -----------------------------------------------------------------------------
+IF OBJECT_ID('raw.carriers_stg', 'U') IS NOT NULL
+    DROP TABLE raw.carriers_stg;
 GO
 
-TRUNCATE TABLE raw.ports;
-COPY INTO raw.ports
-FROM 'https://adlslogisticsdepi19.dfs.core.windows.net/gold/dim_ports/*.parquet'
-WITH (FILE_TYPE = 'PARQUET', CREDENTIAL = (IDENTITY = 'Managed Identity'));
+CREATE TABLE raw.carriers_stg (
+    carrier_id NVARCHAR(32) NOT NULL,
+    name       NVARCHAR(128) NOT NULL
+)
+WITH (
+    DISTRIBUTION = ROUND_ROBIN,
+    HEAP
+);
 GO
-*/
+
+COPY INTO raw.carriers_stg
+FROM 'https://adlslogisticsdepi19.dfs.core.windows.net/gold/dim_carriers/*.parquet'
+WITH (
+    FILE_TYPE = 'PARQUET',
+    CREDENTIAL = (IDENTITY = 'Managed Identity')
+);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM raw.carriers_stg)
+    THROW 50001, 'Staging table raw.carriers_stg is empty; aborting dimension swap to preserve raw.carriers.', 1;
+
+BEGIN TRANSACTION;
+    DELETE FROM raw.carriers;
+    INSERT INTO raw.carriers
+    SELECT * FROM raw.carriers_stg;
+COMMIT TRANSACTION;
+GO
+
+DROP TABLE raw.carriers_stg;
+GO
+
+IF OBJECT_ID('raw.ports_stg', 'U') IS NOT NULL
+    DROP TABLE raw.ports_stg;
+GO
+
+CREATE TABLE raw.ports_stg (
+    port_id NVARCHAR(32) NOT NULL,
+    name    NVARCHAR(128) NOT NULL,
+    country NVARCHAR(16) NULL,
+    lat     FLOAT NULL,
+    lon     FLOAT NULL
+)
+WITH (
+    DISTRIBUTION = ROUND_ROBIN,
+    HEAP
+);
+GO
+
+COPY INTO raw.ports_stg
+FROM 'https://adlslogisticsdepi19.dfs.core.windows.net/gold/dim_ports/*.parquet'
+WITH (
+    FILE_TYPE = 'PARQUET',
+    CREDENTIAL = (IDENTITY = 'Managed Identity')
+);
+GO
+
+IF NOT EXISTS (SELECT 1 FROM raw.ports_stg)
+    THROW 50002, 'Staging table raw.ports_stg is empty; aborting dimension swap to preserve raw.ports.', 1;
+
+BEGIN TRANSACTION;
+    DELETE FROM raw.ports;
+    INSERT INTO raw.ports
+    SELECT * FROM raw.ports_stg;
+COMMIT TRANSACTION;
+GO
+
+DROP TABLE raw.ports_stg;
+GO

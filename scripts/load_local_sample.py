@@ -13,6 +13,7 @@ Usage:
     .\.venv\Scripts\python.exe simulator/generate.py --mode backfill --days 100 --shipments 600
     .\.venv\Scripts\python.exe scripts/load_local_sample.py
 """
+import argparse
 import json
 import os
 from pathlib import Path
@@ -76,7 +77,15 @@ def build_daily_facts_rows(shipments: list[dict], events: list[dict]) -> list[di
     return rows
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Load local Bronze data into DuckDB (and Gold Parquet)")
+    parser.add_argument(
+        "--skip-parquet",
+        action="store_true",
+        help="Skip writing daily_shipment_facts.parquet (when Spark daily_facts.py already wrote Gold)",
+    )
+    args = parser.parse_args(argv)
+
     batch_dir = BRONZE_DIR / "batch"
     events_dir = BRONZE_DIR / "stream" / "events"
     if not (batch_dir / "shipments.json").exists():
@@ -143,9 +152,10 @@ def main() -> None:
             FROM read_json_auto('{facts_tmp_json.as_posix()}');
             """
         )
-        con.execute(
-            f"COPY raw.daily_shipment_facts TO '{GOLD_PARQUET.as_posix()}' (FORMAT PARQUET);"
-        )
+        if not args.skip_parquet:
+            con.execute(
+                f"COPY raw.daily_shipment_facts TO '{GOLD_PARQUET.as_posix()}' (FORMAT PARQUET);"
+            )
         counts = con.execute(
             """
             SELECT
@@ -159,8 +169,9 @@ def main() -> None:
         con.close()
         facts_tmp_json.unlink(missing_ok=True)
 
+    parquet_note = "skipped Parquet" if args.skip_parquet else f"Parquet ({GOLD_PARQUET.name})"
     print(
-        f"Loaded local DuckDB ({DUCKDB_PATH.name}) & Parquet ({GOLD_PARQUET.name}): "
+        f"Loaded local DuckDB ({DUCKDB_PATH.name}) & {parquet_note}: "
         f"carriers={counts[0]}, ports={counts[1]}, shipments={counts[2]}, facts={counts[3]}"
     )
 

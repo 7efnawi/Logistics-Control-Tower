@@ -4,8 +4,10 @@ import pytest
 
 from spark.eta_math import (
     SpeedLookup,
+    compute_delay_risk_score,
     compute_eta,
     estimate_carrier_lane_speeds,
+    evaluate_risk_score_accuracy,
     haversine_km,
     is_at_risk,
     parse_utc_timestamp,
@@ -163,3 +165,88 @@ def test_compute_eta_returns_none_on_timedelta_overflow():
 def test_is_at_risk_returns_false_on_malformed_timestamp():
     assert is_at_risk("not-a-date", "2026-12-01T13:00:00Z", status="picked_up") is False
     assert is_at_risk("2026-12-01T14:00:00Z", "bad-date", status="picked_up") is False
+
+
+def test_delay_risk_score_delivered_is_always_zero():
+    score = compute_delay_risk_score(
+        status="delivered",
+        eta="2026-12-05T10:00:00Z",
+        promised_date="2026-12-02T10:00:00Z",
+        ref_time="2026-12-05T10:00:00Z",
+        event_time="2026-12-01T10:00:00Z",
+        avg_speed_kmh=35.0,
+    )
+    assert score == 0
+
+
+def test_delay_risk_score_high_vs_low_risk_and_bounds():
+    high = compute_delay_risk_score(
+        status="customs",
+        eta="2026-12-05T20:00:00Z",
+        promised_date="2026-12-05T06:00:00Z",  # 14h overrun -> 50 pts
+        ref_time="2026-12-05T10:00:00Z",
+        event_time="2026-12-03T06:00:00Z",  # 52h stuck at customs -> 30 pts
+        avg_speed_kmh=40.0,  # slower than 50.0 -> 12 pts
+    )
+    low = compute_delay_risk_score(
+        status="picked_up",
+        eta="2026-12-04T08:00:00Z",
+        promised_date="2026-12-05T12:00:00Z",  # 28h early -> 0 pts
+        ref_time="2026-12-01T10:00:00Z",
+        event_time="2026-12-01T08:00:00Z",  # 2h dwell -> 0 pts
+        avg_speed_kmh=62.0,  # faster than 50.0 -> 0 pts
+    )
+    assert isinstance(high, int) and 70 <= high <= 100
+    assert isinstance(low, int) and low == 0
+
+
+def test_delay_risk_score_handles_malformed_and_negative_inputs_safely():
+    # Clock skew (ref_time < event_time), malformed ETA, boolean/negative speed
+    score = compute_delay_risk_score(
+        status="at_port",
+        eta="bad-ts",
+        promised_date="2026-12-05T10:00:00Z",
+        ref_time="2026-12-01T08:00:00Z",
+        event_time="2026-12-01T10:00:00Z",
+        avg_speed_kmh=-10.0,
+        baseline_speed_kmh=0.0,
+    )
+    assert score == 0
+
+    # Extremely slow speed & huge dwell still clamped to [0, 100]
+    clamped = compute_delay_risk_score(
+        status="at_port",
+        eta="2026-12-30T10:00:00Z",
+        promised_date="2026-12-01T10:00:00Z",
+        ref_time="2026-12-20T10:00:00Z",
+        event_time="2026-12-01T10:00:00Z",
+        avg_speed_kmh=1.0,
+    )
+    assert clamped == 100
+
+
+def test_evaluate_risk_score_accuracy_and_guards():
+    records = [
+        {"delay_risk_score": 80, "actual_late": True},   # TP
+        {"delay_risk_score": 65, "actual_late": False},  # FP
+        {"delay_risk_score": 15, "actual_late": False},  # TN
+        {"delay_risk_score": 20, "actual_late": True},   # FN
+    ]
+    metrics = evaluate_risk_score_accuracy(records, threshold=50)
+    assert metrics["total"] == 4
+    assert metrics["tp"] == 1
+    assert metrics["fp"] == 1
+    assert metrics["tn"] == 1
+    assert metrics["fn"] == 1
+    assert metrics["accuracy"] == pytest.approx(0.5)
+    assert metrics["precision"] == pytest.approx(0.5)
+    assert metrics["recall"] == pytest.approx(0.5)
+    assert metrics["f1"] == pytest.approx(0.5)
+
+    empty = evaluate_risk_score_accuracy([], threshold=50)
+    assert empty["total"] == 0
+    assert empty["accuracy"] == 0.0
+    assert empty["precision"] == 0.0
+
+    with pytest.raises(ValueError):
+        evaluate_risk_score_accuracy(records, threshold=101)
