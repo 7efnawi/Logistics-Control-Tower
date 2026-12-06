@@ -40,15 +40,15 @@
 ---
 
 ### الأسبوع 2 — `at_risk` Flag + مهمة `spark/daily_facts.py`
-1. **تحديث `ETA` و`at_risk` في جدول الحالة الحية (`silver/shipment_status`):**
-   - تعليم الشحنة `at_risk = true` عندما يكون **`ETA > promised_date`** (للشحنات غير المسلمة).
+1. **تحديث `ETA` و`at_risk` و`promised_date` في جدول الحالة الحية (`silver/shipment_status`):**
+   - إضافة/تحديث `promised_date` (من `shipments.json`) بجانب `ETA` و`at_risk` في `silver/shipment_status` حتى يدعم `vw_shipment_status_live` مقارنة `ETA > promised_date` مباشرة، وتعليم الشحنة `at_risk = true` للـ non-delivered.
    - **شرط النجاح في الدليل:** لازم الـ `at_risk` يتعلّم **قبل** ميعاد `promised_date` الفعلي (مش بعد ما الشحنة تتأخر!).
 2. **بناء المهمة اليومية `spark/daily_facts.py`:**
-   - هذا المسار متثبت بالفعل في [daily_dag.py](../airflow/dags/daily_dag.py#L26) (`spark-submit spark/daily_facts.py`).
+   - اسم السكريبت متثبت في [daily_dag.py](../airflow/dags/daily_dag.py#L26)، لكنه حالياً مجرد `echo 'TODO (person 3): spark-submit spark/daily_facts.py'` (مش بيشغّل السكريبت فعلاً)؛ لازم استبدال الـ placeholder بالتشغيل الفعلي والتحقق من مخرجات Parquet في الـ Dry-run.
    - يقرأ `batch/` (`shipments.json`, `carriers.json`, `ports.json`) و`silver/shipment_events`، ويكتب **`gold/daily_shipment_facts/*.parquet`** بصيغة **Parquet**.
-   - **تأكيد مهم جداً للدور 4:** Synapse Dedicated SQL Pool (`COPY INTO`) **لا يقرأ JSON**، لذلك المخرج لازم يكون **Parquet** وبالـ **16 عمود** المتفق عليهم في [data_contract.md](./data_contract.md#L43-L66):
+   - **تأكيد مهم جداً للدور 4:** Synapse Dedicated SQL Pool (`COPY INTO`) **لا يقرأ JSON**، لذلك المخرج لازم يكون **Parquet** وبالـ **16 عمود** المتفق عليهم في [data_contract.md](./data_contract.md#L44-L63):
      `shipment_id, fact_date, carrier_id, origin_port_id, origin, destination, lane, pickup_time, promised_date, picked_up_at, at_port_at, customs_at, out_for_delivery_at, delivered_at, current_status, is_delivered`
-   - وتصدير الأبعاد كـ Parquet أيضاً (`gold/dim_carriers/*.parquet` و`gold/dim_ports/*.parquet`) لتحديثها في `lct_dw`.
+   - وتصدير الأبعاد كـ Parquet أيضاً (`gold/dim_carriers/*.parquet` و`gold/dim_ports/*.parquet`) والتنسيق مع الدور 4 لتفعيل أوامر `COPY INTO raw.carriers` و`COPY INTO raw.ports` (المعلّقة حالياً داخل `/* ... */` في [02_dedicated_pool_load.sql](../sql/synapse/02_dedicated_pool_load.sql#L137-L149)) لتحديثها في `lct_dw`.
 
 ---
 
@@ -64,7 +64,7 @@
 | الطرف | نقطة الربط (Seam) | المطلوب مراعاته |
 |---|---|---|
 | **شخص 1 — نورهان (`simulator/` + `daily_dag.py`)** | `batch/*.json` + تشغيل `spark/daily_facts.py` | استخدام `dest_lat, dest_lon, carrier_id, lane, promised_date` من `shipments.json`، وتأكيد أمر تشغيل `spark/daily_facts.py` في `daily_dag.py`. |
-| **شخص 2 — عبد الرحمن (`silver/`)** | `silver/shipment_status` و`silver/last_ping` | التنسيق على إضافة أعمدة `ETA` و`at_risk` في `silver/shipment_status` بدون كسر Delta schema. |
+| **شخص 2 — عبد الرحمن (`silver/`)** | `silver/shipment_status` و`silver/last_ping` | التنسيق على إضافة أعمدة `ETA` و`at_risk` و`promised_date` في `silver/shipment_status` بدون كسر Delta schema. |
 | **شخص 4 (`lct_dw` + `dbt`)** | `gold/daily_shipment_facts/*.parquet` | الدور 4 جهّز [02_dedicated_pool_load.sql](../sql/synapse/02_dedicated_pool_load.sql) و`stg_daily_shipment_facts.sql` على نفس الـ 16 عمود في [data_contract.md](./data_contract.md). أي تعديل في اسم عمود لازم يتم بالتنسيق قبل التنفيذ. |
 | **شخص 5 — فايزة (`Exception Report`)** | عمود `at_risk` و`ETA` | تقرير `At risk` في `sql/exception_report.sql` يعتمد مباشرة على ظهور `ETA` و`at_risk` في `vw_shipment_status_live`. |
 

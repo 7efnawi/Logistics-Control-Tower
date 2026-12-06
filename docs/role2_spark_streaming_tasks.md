@@ -73,8 +73,8 @@
 | الطرف | نقطة الربط (Seam) | المطلوب مراعاته |
 |---|---|---|
 | **شخص 1 — نورهان (`simulator/generate.py`)** | مدخلات JSON في `data/` | الـ Simulator الحالي بيكتب في `stream/events/` و`stream/gps/` بأعمدة `(shipment_id, status, event_time, ingest_time)` و`(shipment_id, lat, lon, speed_kmh, ping_time, ingest_time)` **بدون `event_id`**. لازم التوافق: إما إضافة `event_id` في الـ Simulator وتوحيد اسم الفولدر، أو اشتقاق `event_id` حتمي (deterministic hash من `shipment_id + status + event_time`) جوه Spark. |
-| **شخص 1 — نورهان (`stream_supervisor_dag.py`)** | مراقبة صحة الـ stream | الـ DAG الحالي بيفحص حداثة `silver/shipment_status` كل 10 دقايق. لو الـ stream هيبعت heartbeat مستقل (مثل `_heartbeat/stream_job.txt`)، لازم توحيده مع شخص 1. |
-| **شخص 3 (`Spark Batch & ETA`)** | جدول `silver/shipment_status` | شخص 3 هيضيف/يحدّث حقول `ETA` و`at_risk` في حالة الشحنات؛ لازم التنسيق على schema موحد عشان الـ Delta table ما يحصلش فيه تضارب schema. |
+| **شخص 1 — نورهان (`stream_supervisor_dag.py`)** | مراقبة صحة الـ stream | الـ DAG الحالي بيفحص مساراً محلياً (`Path(output_path)` على `/opt/airflow/data/silver/shipment_status`) بدون ADLS client؛ لو الـ stream شغال على Azure Spark وبيكتب في ADLS فقط، لازم توحيد فحص ADLS أو عمل heartbeat مشترك يراقبه شخص 1. |
+| **شخص 3 (`Spark Batch & ETA`)** | جدول `silver/shipment_status` | شخص 3 هيضيف/يحدّث حقول `ETA` و`at_risk` و`promised_date` (من `shipments.json`) في حالة الشحنات؛ لازم التنسيق على schema موحد عشان الـ Delta table ما يحصلش فيه تضارب schema، والالتزام بعدم تكرار نفس الـ `status` لنفس الشحنة. |
 | **شخص 4 (`Synapse Serverless Views`)** | مسارات `silver/` | ملف [01_serverless_views.sql](../sql/synapse/01_serverless_views.sql) جاهز بالفعل وبيقرأ Delta مباشرة من:<br>• `silver/shipment_status/`<br>• `silver/last_ping/`<br>• `silver/shipment_events/` |
 | **شخص 5 — فايزة (`SQL Exception Report`)** | مخرجات الـ Views | هتعتمد على `status` و`event_time` (لـ `Stuck > 48h`) وعلى `last_ping.ping_time` (لـ `Silent > 6h`). |
 

@@ -39,10 +39,12 @@ SELECT TOP 5 * FROM dbo.vw_shipment_events_live;
 GO
 
 -- 4. Role 5 Seam Dry-Run: verify exception columns (status, event_time, ping_time)
+-- Note: Uses live SYSUTCDATETIME() with exact DATEADD cutoffs; if smoke-testing
+-- replayed/sample simulator rows, substitute the replay reference clock.
 SELECT COUNT(*) AS stuck_over_48h_count
 FROM dbo.vw_shipment_status_live
 WHERE status <> 'delivered'
-  AND DATEDIFF(HOUR, CAST(event_time AS DATETIME2), SYSUTCDATETIME()) > 48;
+  AND CAST(event_time AS DATETIME2) < DATEADD(HOUR, -48, SYSUTCDATETIME());
 GO
 
 SELECT COUNT(*) AS silent_over_6h_count
@@ -50,5 +52,5 @@ FROM dbo.vw_last_ping_live AS p
 JOIN dbo.vw_shipment_status_live AS s
   ON p.shipment_id = s.shipment_id
 WHERE s.status <> 'delivered'
-  AND DATEDIFF(HOUR, CAST(p.ping_time AS DATETIME2), SYSUTCDATETIME()) > 6;
+  AND CAST(p.ping_time AS DATETIME2) < DATEADD(HOUR, -6, SYSUTCDATETIME());
 GO

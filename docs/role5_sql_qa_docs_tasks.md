@@ -30,9 +30,10 @@
 2. **كتابة النسخة الأولية من `sql/exception_report.sql`:**
    - المسار متثبت بالفعل في [hourly_exceptions_dag.py](../airflow/dags/hourly_exceptions_dag.py#L29).
    - استعلام SQL يطلع **3 حالات استثناء** للشحنات غير المسلمة (`status <> 'delivered'`):
-     1. **`At risk`:** `ETA > promised_date` (أو `at_risk = true`).
-     2. **`Stuck`:** الشحنة واقفة في نفس الحالة لأكثر من **48 ساعة** (`DATEDIFF(HOUR, event_time, SYSUTCDATETIME()) > 48`).
-     3. **`Silent`:** لا يوجد GPS ping لأكثر من **6 ساعات** (`DATEDIFF(HOUR, ping_time, SYSUTCDATETIME()) > 6`).
+     1. **`At risk`:** `ETA > promised_date` (أو `at_risk = true`) — يعتمد على تضمين `promised_date` و`ETA` و`at_risk` في `vw_shipment_status_live`.
+     2. **`Stuck`:** الشحنة واقفة في نفس الحالة لأكثر من **48 ساعة** (`CAST(event_time AS DATETIME2) < DATEADD(HOUR, -48, SYSUTCDATETIME())` للبيانات الحية، وبافتراض عدم تكرار نفس الـ `status` حسب [data_contract.md](./data_contract.md)، أو قياس المدة منذ وقت الانتقال للحالة الحالية).
+     3. **`Silent`:** لا يوجد GPS ping لأكثر من **6 ساعات** (`CAST(ping_time AS DATETIME2) < DATEADD(HOUR, -6, SYSUTCDATETIME())` للبيانات الحية).
+     - *(استخدمي `DATEADD` للمقارنة الدقيقة بدل `DATEDIFF(HOUR, ...)` لأن `DATEDIFF` بيعد حدود الساعات مش الساعات الفعلية).*
    - التجربة المبدئية على sample data، والالتزام بالاستعلام من Views الدور 4 فقط (`dbo.vw_shipment_status_live` و`dbo.vw_last_ping_live`) وليس مسارات ADLS الخام.
 3. **Architecture Diagram v1:**
    - مراجعة وتحديث الرسم المعماري في [architecture.md](./architecture.md) وتجهيز Diagram v1 يوضح مسار الـ Batch ومسار الـ Stream.
@@ -45,9 +46,9 @@
    - التنسيق مع نورهان (الدور 1) لربط تشغيل `sql/exception_report.sql` داخل `airflow/dags/hourly_exceptions_dag.py` وإرسال SLA alerts.
 2. **اختبارات الجودة (QA Tests):**
    - إثبات عملي واختبار آلي/توثيقي إن **أي late event قديم ما يكتبش فوق `delivered`** (مثلاً وصول `at_port` بعد `delivered` لا يغيّر الحالة).
-   - التحقق من دقة الـ 3 حالات (`At risk`, `Stuck`, `Silent`) مقابل الـ chaos المزروع في `simulator/generate.py` (~8% stuck > 48h، ~6% silent 7–12h).
+   - التحقق من دقة الـ 3 حالات (`At risk`, `Stuck`, `Silent`) مقابل الـ chaos المزروع في `simulator/generate.py` (~8% stuck > 48h، ~6% silent 7–12h): عند الاختبار على بيانات `replay` أو `sample`، يجب المقارنة بـ **ساعة المحاكاة المرجعية** (مثل `MAX(ingest_time)` أو `MAX(event_time)` في الدفعة) بدل `SYSUTCDATETIME()` لمنع تنبيهات `Stuck`/`Silent` الكاذبة، بينما تستخدم البيانات الحية `SYSUTCDATETIME()`.
 3. **مراجعة تعريفات الـ KPIs مع الدور 4:**
-   - التأكد من تطابق تعريفات `On-time %` و`Port Dwell` و`Customs Time` و`Carrier Scorecards` بين `dbt` ([data_contract.md §4](./data_contract.md#L70-L77)) ومتطلبات التقرير الإداري.
+   - التأكد من تطابق تعريفات `On-time %` و`Port Dwell` و`Customs Time` و`Carrier Scorecards` بين `dbt` ([data_contract.md §4](./data_contract.md#L72-L79)) ومتطلبات التقرير الإداري.
 
 ---
 
