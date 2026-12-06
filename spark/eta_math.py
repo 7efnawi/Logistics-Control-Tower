@@ -166,3 +166,116 @@ def is_at_risk(
         return parse_utc_timestamp(eta) > parse_utc_timestamp(promised_date)
     except (TypeError, ValueError):
         return False
+
+
+def _safe_parse_utc(value: str | datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        return parse_utc_timestamp(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def compute_delay_risk_score(
+    *,
+    status: str | None,
+    eta: str | datetime | None = None,
+    promised_date: str | datetime | None = None,
+    ref_time: str | datetime | None = None,
+    event_time: str | datetime | None = None,
+    avg_speed_kmh: float | None = None,
+    baseline_speed_kmh: float = DEFAULT_SPEED_KMH,
+) -> int:
+    """Compute a deterministic rule-based delay risk score in [0, 100].
+
+    Weights:
+      - ETA vs promised_date SLA (0..50 pts)
+      - Dwell / stuck hours in current status (0..30 pts)
+      - Carrier speed deficit below baseline (0..20 pts)
+    """
+    if status == "delivered":
+        return 0
+
+    sla_pts = 0.0
+    eta_dt = _safe_parse_utc(eta)
+    promised_dt = _safe_parse_utc(promised_date)
+    if eta_dt is not None and promised_dt is not None:
+        overrun_hours = (eta_dt - promised_dt).total_seconds() / 3600.0
+        if overrun_hours > 0.0:
+            sla_pts = min(50.0, 30.0 + overrun_hours * 1.5)
+        elif overrun_hours > -12.0:
+            sla_pts = ((12.0 + overrun_hours) / 12.0) * 15.0
+
+    dwell_pts = 0.0
+    ref_dt = _safe_parse_utc(ref_time)
+    event_dt = _safe_parse_utc(event_time)
+    if ref_dt is not None and event_dt is not None:
+        dwell_hours = max(0.0, (ref_dt - event_dt).total_seconds() / 3600.0)
+        if status in ("at_port", "customs"):
+            if dwell_hours >= 48.0:
+                dwell_pts = 30.0
+            elif dwell_hours >= 24.0:
+                dwell_pts = 15.0 + ((dwell_hours - 24.0) / 24.0) * 15.0
+            elif dwell_hours >= 12.0:
+                dwell_pts = ((dwell_hours - 12.0) / 12.0) * 15.0
+        else:
+            if dwell_hours >= 48.0:
+                dwell_pts = 25.0
+            elif dwell_hours >= 24.0:
+                dwell_pts = ((dwell_hours - 24.0) / 24.0) * 25.0
+
+    speed_pts = 0.0
+    valid_speed = _positive_finite(avg_speed_kmh)
+    valid_base = _positive_finite(baseline_speed_kmh)
+    if valid_speed is not None and valid_base is not None and valid_speed < valid_base:
+        deficit_ratio = (valid_base - valid_speed) / valid_base
+        speed_pts = min(20.0, deficit_ratio * 60.0)
+
+    return min(100, max(0, int(round(sla_pts + dwell_pts + speed_pts))))
+
+
+def evaluate_risk_score_accuracy(
+    records: Iterable[Mapping[str, Any]],
+    threshold: int = 50,
+) -> dict[str, Any]:
+    """Evaluate binary delay prediction accuracy for delay_risk_score >= threshold."""
+    if isinstance(threshold, bool) or not isinstance(threshold, int) or threshold < 0 or threshold > 100:
+        raise ValueError(f"threshold must be an integer in [0, 100], got {threshold!r}.")
+
+    tp = fp = tn = fn = 0
+    for rec in records:
+        score = rec.get("delay_risk_score")
+        actual_late = bool(rec.get("actual_late"))
+        if score is None or isinstance(score, bool):
+            continue
+        predicted_late = float(score) >= threshold
+        if predicted_late and actual_late:
+            tp += 1
+        elif predicted_late and not actual_late:
+            fp += 1
+        elif not predicted_late and not actual_late:
+            tn += 1
+        else:
+            fn += 1
+
+    total = tp + fp + tn + fn
+    accuracy = (tp + tn) / total if total > 0 else 0.0
+    precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+    recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+    f1 = (2.0 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
+
+    return {
+        "threshold": threshold,
+        "total": total,
+        "actual_late_count": tp + fn,
+        "predicted_high_risk_count": tp + fp,
+        "tp": tp,
+        "fp": fp,
+        "tn": tn,
+        "fn": fn,
+        "accuracy": round(accuracy, 4),
+        "precision": round(precision, 4),
+        "recall": round(recall, 4),
+        "f1": round(f1, 4),
+    }
