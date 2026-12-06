@@ -6,6 +6,7 @@ from spark.batch_config import (
     EARTH_RADIUS_KM,
     build_batch_paths,
     configure_windows_spark_env,
+    spark_path_exists,
     to_spark_uri,
 )
 
@@ -59,3 +60,10 @@ def test_to_spark_uri_preserves_abfss_and_converts_local(tmp_path: Path):
     assert "\\" not in local_uri
     assert "%20" not in local_uri
     assert local_uri.endswith("dir with spaces/delta_tbl")
+
+
+def test_spark_path_exists_local_file_and_missing(tmp_path: Path):
+    existing = tmp_path / "carriers.json"
+    existing.write_text('{"carrier_id":"C1","name":"FastLine"}\n', encoding="utf-8")
+    assert spark_path_exists(None, existing) is True
+    assert spark_path_exists(None, tmp_path / "missing.json") is False

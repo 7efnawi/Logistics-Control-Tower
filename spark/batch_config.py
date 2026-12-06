@@ -117,8 +117,21 @@ def to_spark_uri(path: Path | str) -> str:
     return Path(path).resolve().as_posix()
 
 
+def spark_path_exists(spark: "SparkSession | None", path: Path | str) -> bool:
+    """Check existence for local paths and Hadoop/ADLS URIs (e.g. abfss://)."""
+    text = str(path)
+    if "://" in text or text.startswith("file:/"):
+        if spark is None:
+            raise ValueError(f"SparkSession is required to check remote URI: {text}")
+        jvm = spark._jvm
+        hconf = spark._jsc.hadoopConfiguration()
+        hpath = jvm.org.apache.hadoop.fs.Path(text)
+        return bool(hpath.getFileSystem(hconf).exists(hpath))
+    return Path(path).exists()
+
+
 def get_batch_spark(app_name: str = "tower-batch", shuffle_partitions: int = 4) -> "SparkSession":
-    """Create a Delta-enabled SparkSession with UTC timezone and ASCII JVM locale."""
+    """Create a Delta-enabled SparkSession with UTC timezone, TIMESTAMP_MICROS Parquet, and ASCII JVM locale."""
     from delta import configure_spark_with_delta_pip
     from pyspark.sql import SparkSession
 
@@ -130,6 +143,7 @@ def get_batch_spark(app_name: str = "tower-batch", shuffle_partitions: int = 4) 
         .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
         .config("spark.databricks.delta.schema.autoMerge.enabled", "true")
         .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.sql.parquet.outputTimestampType", "TIMESTAMP_MICROS")
         .config("spark.sql.shuffle.partitions", str(shuffle_partitions))
         .config("spark.driver.extraJavaOptions", locale_opts)
         .config("spark.executor.extraJavaOptions", locale_opts)
