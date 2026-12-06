@@ -4,6 +4,7 @@ The Spark stream runs 24/7, so Airflow does NOT run it per batch.
 Every 10 minutes this DAG checks that the stream is alive (latest output file is fresh).
 If not: restart the job and send an alert.
 """
+import html
 import os
 import time
 from datetime import datetime, timedelta
@@ -16,7 +17,10 @@ from airflow.operators.empty import EmptyOperator
 from airflow.operators.python import BranchPythonOperator, PythonOperator
 from airflow.utils import timezone
 
-from alert_utils import send_alert_email
+try:
+    from alert_utils import send_alert_email
+except ImportError:
+    from airflow.dags.alert_utils import send_alert_email
 
 # Default fallback values (resolved at task runtime, never at DAG parse time)
 DEFAULT_STREAM_OUTPUT_PATH = "/opt/airflow/data/silver/shipment_status"
@@ -47,13 +51,14 @@ def check_stream_health():
 
 def send_alert(**context):
     now = timezone.utcnow().isoformat()
+    run_id = html.escape(str(context.get("run_id", "n/a")))
     print("ALERT: stream was down and has been restarted at", now)
     send_alert_email(
         subject="[Logistics Control Tower] Stream was down and has been restarted",
         html_content=(
             "<p>The stream supervisor found no fresh output and ran the restart command.</p>"
-            f"<p>Time (UTC): {now}</p>"
-            f"<p>DAG run: {context.get('run_id', 'n/a')}</p>"
+            f"<p>Time (UTC): {html.escape(now)}</p>"
+            f"<p>DAG run: {run_id}</p>"
         ),
     )
 
