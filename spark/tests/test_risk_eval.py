@@ -74,3 +74,57 @@ def test_evaluate_backfill_accuracy_scores_completed_trips_before_delivery(tmp_p
     assert metrics["total"] == 2
     assert metrics["actual_late_count"] == 1
     assert metrics["accuracy"] == pytest.approx(1.0)
+
+
+def test_evaluate_backfill_uses_ref_clock_for_silent_gps_and_excludes_future_trips(tmp_path: Path):
+    shipments = [
+        {
+            # Earlier shipment goes silent on Dec 1 at origin, delivered late on Dec 4
+            "shipment_id": "S_SILENT",
+            "origin_port_id": "ALX",
+            "origin": "Alexandria",
+            "origin_lat": 31.20,
+            "origin_lon": 29.92,
+            "destination": "Cairo",
+            "dest_lat": 30.04,
+            "dest_lon": 31.24,
+            "carrier_id": "C_NEW",
+            "lane": "Alexandria-Cairo",
+            "pickup_time": "2026-12-01T08:00:00Z",
+            "promised_date": "2026-12-03T12:00:00Z",
+        },
+        {
+            # Future completed trip on Dec 10 with anomalous 200 km/h speed must NOT leak back to Dec 4
+            "shipment_id": "S_FUTURE",
+            "origin_port_id": "ALX",
+            "origin": "Alexandria",
+            "origin_lat": 31.20,
+            "origin_lon": 29.92,
+            "destination": "Cairo",
+            "dest_lat": 30.04,
+            "dest_lon": 31.24,
+            "carrier_id": "C_NEW",
+            "lane": "Alexandria-Cairo",
+            "pickup_time": "2026-12-09T08:00:00Z",
+            "promised_date": "2026-12-12T08:00:00Z",
+        },
+    ]
+    events = [
+        {"shipment_id": "S_SILENT", "status": "picked_up", "event_time": "2026-12-01T08:00:00Z", "ingest_time": "2026-12-01T08:00:05Z"},
+        {"shipment_id": "S_SILENT", "status": "delivered", "event_time": "2026-12-04T12:00:00Z", "ingest_time": "2026-12-04T12:00:05Z"},
+        {"shipment_id": "S_FUTURE", "status": "picked_up", "event_time": "2026-12-09T08:00:00Z", "ingest_time": "2026-12-09T08:00:05Z"},
+        {"shipment_id": "S_FUTURE", "status": "delivered", "event_time": "2026-12-10T08:00:00Z", "ingest_time": "2026-12-10T08:00:05Z"},
+    ]
+    gps = [
+        {"shipment_id": "S_SILENT", "lat": 31.20, "lon": 29.92, "speed_kmh": 60.0, "ping_time": "2026-12-01T10:00:00Z", "ingest_time": "2026-12-01T10:00:05Z"},
+        {"shipment_id": "S_FUTURE", "lat": 30.80, "lon": 30.50, "speed_kmh": 200.0, "ping_time": "2026-12-09T12:00:00Z", "ingest_time": "2026-12-09T12:00:05Z"},
+    ]
+    _write_jsonl(tmp_path / "bronze" / "batch" / "shipments.json", shipments)
+    _write_jsonl(tmp_path / "bronze" / "stream" / "events" / "events_000001.json", events)
+    _write_jsonl(tmp_path / "bronze" / "stream" / "gps" / "gps_000001.json", gps)
+
+    metrics = evaluate_backfill_accuracy(data_dir=tmp_path, threshold=40)
+    assert metrics["total"] == 2
+    assert metrics["actual_late_count"] == 1
+    assert metrics["tp"] == 1
+    assert metrics["fn"] == 0

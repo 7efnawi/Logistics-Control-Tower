@@ -413,9 +413,11 @@ def upsert_shipment_status(
             "delay_risk_score": "s.delay_risk_score",
         }
         if sync_status:
-            update_cols["status"] = "CASE WHEN t.event_time IS NULL OR s.event_time >= t.event_time THEN s.status ELSE t.status END"
-            update_cols["event_time"] = "CASE WHEN t.event_time IS NULL OR s.event_time >= t.event_time THEN s.event_time ELSE t.event_time END"
-            update_cols["ingest_time"] = "CASE WHEN t.event_time IS NULL OR s.event_time >= t.event_time THEN s.ingest_time ELSE t.ingest_time END"
+            existing_cols = set(spark.read.format("delta").load(target_uri).columns)
+            keep_newer = "t.event_time IS NULL OR s.event_time >= t.event_time"
+            for col in ("status", "event_time", "ingest_time", "ETA", "at_risk", "delay_risk_score"):
+                if col in existing_cols:
+                    update_cols[col] = f"CASE WHEN {keep_newer} THEN s.{col} ELSE t.{col} END"
         (
             DeltaTable.forPath(spark, target_uri)
             .alias("t")

@@ -48,16 +48,16 @@ with DAG(
         task_id="build_daily_facts",
         env={
             "PYTHONPATH": "/opt/airflow",
-            "TOWER_DATA_DIR": "/opt/airflow/data",
         },
         append_env=True,
         bash_command=(
             "set -euo pipefail; "
+            "export TOWER_DATA_DIR=\"${TOWER_DATA_DIR:-/opt/airflow/data}\"; "
             "TARGET='{{ var.value.get(\"dbt_target\", \"local\") }}'; "
             "case \"$TARGET\" in "
             "  local) "
             "    if python -c 'import pyspark, delta' >/dev/null 2>&1 && command -v java >/dev/null 2>&1; then "
-            "      python /opt/airflow/spark/daily_facts.py; "
+            "      python /opt/airflow/spark/daily_facts.py --allow-missing-events; "
             "    else "
             "      echo 'INFO: PySpark/Java not installed in Airflow worker; skipping Spark daily_facts (load_local_sample.py will build local DuckDB & Parquet).'; "
             "    fi ;; "
@@ -80,7 +80,12 @@ with DAG(
             "set -euo pipefail; "
             "TARGET='{{ var.value.get(\"dbt_target\", \"local\") }}'; "
             "case \"$TARGET\" in "
-            "  local) python /opt/airflow/scripts/load_local_sample.py ;; "
+            "  local) "
+            "    if python -c 'import pyspark, delta' >/dev/null 2>&1 && command -v java >/dev/null 2>&1; then "
+            "      python /opt/airflow/scripts/load_local_sample.py --skip-parquet; "
+            "    else "
+            "      python /opt/airflow/scripts/load_local_sample.py; "
+            "    fi ;; "
             "  synapse) "
             "    CONFIRMED='{{ var.value.get(\"synapse_load_confirmed\", \"false\") }}'; "
             "    if [ \"$CONFIRMED\" != \"true\" ]; then "

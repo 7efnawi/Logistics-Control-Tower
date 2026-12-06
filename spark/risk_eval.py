@@ -55,14 +55,15 @@ def evaluate_backfill_accuracy(
             for gp in _load_jsonl(file):
                 gps_by_shp[gp["shipment_id"]].append(gp)
 
-    trips: list[dict[str, Any]] = []
-    delivered_shipments: list[tuple[str, dict[str, Any], list[dict[str, Any]]]] = []
+    completed_trips: list[tuple[Any, str, dict[str, Any]]] = []
+    delivered_shipments: list[tuple[str, dict[str, Any], Any, list[dict[str, Any]]]] = []
     for sid, shp in shipments.items():
         ev_list = sorted(events_by_shp.get(sid, []), key=lambda e: e["event_time"])
         delivered_evs = [e for e in ev_list if e.get("status") == "delivered"]
         if not delivered_evs:
             continue
-        delivered_shipments.append((sid, shp, ev_list))
+        delivered_dt = parse_utc_timestamp(delivered_evs[0]["event_time"])
+        delivered_shipments.append((sid, shp, delivered_dt, ev_list))
 
         moving_speeds = [
             float(g["speed_kmh"])
@@ -70,38 +71,40 @@ def evaluate_backfill_accuracy(
             if g.get("speed_kmh") is not None and float(g["speed_kmh"]) > 0.0
         ]
         if moving_speeds:
-            trips.append(
-                {
-                    "carrier_id": shp["carrier_id"],
-                    "lane": shp["lane"],
-                    "speed_kmh": sum(moving_speeds) / len(moving_speeds),
-                }
+            completed_trips.append(
+                (
+                    delivered_dt,
+                    sid,
+                    {
+                        "carrier_id": shp["carrier_id"],
+                        "lane": shp["lane"],
+                        "speed_kmh": sum(moving_speeds) / len(moving_speeds),
+                    },
+                )
             )
         else:
             picked_evs = [e for e in ev_list if e.get("status") == "picked_up"]
             if picked_evs:
-                hours = (
-                    parse_utc_timestamp(delivered_evs[0]["event_time"])
-                    - parse_utc_timestamp(picked_evs[0]["event_time"])
-                ).total_seconds() / 3600.0
+                hours = (delivered_dt - parse_utc_timestamp(picked_evs[0]["event_time"])).total_seconds() / 3600.0
                 if hours > 0:
                     dist_km = haversine_km(
                         shp["origin_lat"], shp["origin_lon"], shp["dest_lat"], shp["dest_lon"]
                     )
-                    trips.append(
-                        {
-                            "carrier_id": shp["carrier_id"],
-                            "lane": shp["lane"],
-                            "distance_km": dist_km,
-                            "transit_hours": hours,
-                        }
+                    completed_trips.append(
+                        (
+                            delivered_dt,
+                            sid,
+                            {
+                                "carrier_id": shp["carrier_id"],
+                                "lane": shp["lane"],
+                                "distance_km": dist_km,
+                                "transit_hours": hours,
+                            },
+                        )
                     )
 
-    speed_lookup = estimate_carrier_lane_speeds(trips, default_speed_kmh=DEFAULT_SPEED_KMH)
-
     eval_records: list[dict[str, Any]] = []
-    for sid, shp, ev_list in delivered_shipments:
-        delivered_dt = parse_utc_timestamp([e for e in ev_list if e["status"] == "delivered"][0]["event_time"])
+    for sid, shp, delivered_dt, ev_list in delivered_shipments:
         promised_dt = parse_utc_timestamp(shp["promised_date"])
         actual_late = delivered_dt > promised_dt
 
@@ -114,20 +117,24 @@ def evaluate_backfill_accuracy(
         current_ev = active_events[-1] if active_events else pre_events[-1]
         ref_dt = max(checkpoint_dt, parse_utc_timestamp(current_ev["event_time"]))
 
+        # Point-in-time speed lookup: only trips completed by ref_dt (excluding the evaluated shipment)
+        prior_trips = [
+            trip for done_dt, trip_sid, trip in completed_trips if done_dt <= ref_dt and trip_sid != sid
+        ]
+        speed_lookup = estimate_carrier_lane_speeds(prior_trips, default_speed_kmh=DEFAULT_SPEED_KMH)
+
         pings = sorted(
             [g for g in gps_by_shp.get(sid, []) if parse_utc_timestamp(g["ping_time"]) <= ref_dt],
             key=lambda g: g["ping_time"],
         )
         if pings:
             cur_lat, cur_lon = pings[-1]["lat"], pings[-1]["lon"]
-            ping_or_ref = parse_utc_timestamp(pings[-1]["ping_time"])
         else:
             cur_lat, cur_lon = shp["origin_lat"], shp["origin_lon"]
-            ping_or_ref = ref_dt
 
         avg_speed, _ = speed_lookup.resolve(shp["carrier_id"], shp["lane"])
         eta = compute_eta(
-            ping_or_ref,
+            ref_dt,
             cur_lat,
             cur_lon,
             shp["dest_lat"],

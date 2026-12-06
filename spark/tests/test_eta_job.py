@@ -321,6 +321,20 @@ def test_batch_mode_updates_delivered_status_and_inserts_new_shipments(spark, tm
     assert second_rows["S000031"]["at_risk"] is True
     assert 0 < second_rows["S000031"]["delay_risk_score"] <= 100
 
+    # Third batch with a stale earlier picked_up event for S000030 must NOT clobber delivered or its 0 score
+    _write_jsonl(
+        tmp_path / "bronze" / "stream" / "events" / "events_000003.json",
+        [{"shipment_id": "S000030", "status": "picked_up", "event_time": "2026-12-01T08:00:00Z", "ingest_time": "2026-12-01T15:00:00Z"}],
+    )
+    # Remove events_000001/000002 so batch read only sees the stale S000030 event
+    (tmp_path / "bronze" / "stream" / "events" / "events_000001.json").unlink()
+    (tmp_path / "bronze" / "stream" / "events" / "events_000002.json").unlink()
+    third_rows = {r["shipment_id"]: r for r in run_eta_job(data_dir=tmp_path, spark=spark, status_mode="batch")}
+    assert third_rows["S000030"]["status"] == "delivered"
+    assert third_rows["S000030"]["at_risk"] is False
+    assert third_rows["S000030"]["ETA"] is None
+    assert third_rows["S000030"]["delay_risk_score"] == 0
+
 
 def test_run_eta_job_does_not_stop_active_caller_session(spark, tmp_path: Path):
     shipments = [

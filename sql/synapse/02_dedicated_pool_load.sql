@@ -158,6 +158,9 @@ WITH (
 );
 GO
 
+IF NOT EXISTS (SELECT 1 FROM raw.carriers_stg)
+    THROW 50001, 'Staging table raw.carriers_stg is empty; aborting dimension swap to preserve raw.carriers.', 1;
+
 BEGIN TRANSACTION;
     DELETE FROM raw.carriers;
     INSERT INTO raw.carriers
@@ -192,6 +195,9 @@ WITH (
     CREDENTIAL = (IDENTITY = 'Managed Identity')
 );
 GO
+
+IF NOT EXISTS (SELECT 1 FROM raw.ports_stg)
+    THROW 50002, 'Staging table raw.ports_stg is empty; aborting dimension swap to preserve raw.ports.', 1;
 
 BEGIN TRANSACTION;
     DELETE FROM raw.ports;
