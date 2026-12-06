@@ -11,7 +11,7 @@ refreshes data/_heartbeat/stream_job.txt every 30 seconds while its query is act
 import html
 import os
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 from pathlib import Path
 
 from airflow import DAG
@@ -29,7 +29,7 @@ except ImportError:
 # Default fallback values (resolved at task runtime, never at DAG parse time)
 # Heartbeat file written by spark/stream_job.py (see spark/config.py HEARTBEAT).
 # The Variable is still called `stream_output_path`; a directory also works (newest file inside is used).
-DEFAULT_STREAM_OUTPUT_PATH = "/opt/airflow/data/_heartbeat/stream_job.txt"
+DEFAULT_HEARTBEAT_PATH = "/opt/airflow/data/_heartbeat/stream_job.txt"
 
 # The real start command is:
 #   cd /opt/airflow && nohup python -m spark.stream_job > /opt/airflow/logs/stream_job.log 2>&1 < /dev/null &
@@ -45,25 +45,34 @@ DEFAULT_STREAM_RESTART_CMD = (
 DEFAULT_MAX_AGE_MINUTES = "5"
 
 
-def _newest_mtime(p: Path) -> float:
-    """mtime of a file, or of the newest file inside a directory (0 if none)."""
+def _latest_heartbeat_epoch(p: Path) -> float:
+    """Epoch seconds from heartbeat ISO-8601 timestamp (or file/dir mtime fallback; 0 if none)."""
     if p.is_file():
+        try:
+            text = p.read_text(encoding="utf-8").strip()
+            if text:
+                parsed = datetime.fromisoformat(text)
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=dt_timezone.utc)
+                return parsed.timestamp()
+        except (OSError, ValueError):
+            pass
         return p.stat().st_mtime
     return max((f.stat().st_mtime for f in p.rglob("*") if f.is_file()), default=0)
 
 
 def check_stream_health():
     """Return the next task id: healthy -> 'stream_ok', otherwise -> 'restart_stream'."""
-    output_path = Variable.get("stream_output_path", default_var=DEFAULT_STREAM_OUTPUT_PATH)
+    heartbeat_path = Variable.get("stream_output_path", default_var=DEFAULT_HEARTBEAT_PATH)
     max_age_minutes = int(Variable.get("stream_max_age_minutes", default_var=DEFAULT_MAX_AGE_MINUTES))
 
-    p = Path(output_path)
+    p = Path(heartbeat_path)
     if not p.exists():
-        print(f"{output_path} does not exist: stream considered down")
+        print(f"{heartbeat_path} does not exist: stream considered down")
         return "restart_stream"
-    newest = _newest_mtime(p)
+    newest = _latest_heartbeat_epoch(p)
     if newest == 0:
-        print(f"no files found under {output_path}: stream considered down")
+        print(f"no files found under {heartbeat_path}: stream considered down")
         return "restart_stream"
     age_min = (time.time() - newest) / 60
     print(f"newest heartbeat/output is {age_min:.1f} minutes old (max allowed: {max_age_minutes}m)")
@@ -73,11 +82,24 @@ def check_stream_health():
 def send_alert(**context):
     now = timezone.utcnow().isoformat()
     run_id = html.escape(str(context.get("run_id", "n/a")))
-    print("ALERT: stream was down and has been restarted at", now)
+    restart_cmd = Variable.get("stream_restart_cmd", default_var=DEFAULT_STREAM_RESTART_CMD)
+    restarted = restart_cmd != DEFAULT_STREAM_RESTART_CMD
+    subject = (
+        "[Logistics Control Tower] Stream was down and restart ran"
+        if restarted
+        else "[Logistics Control Tower] Stream heartbeat is missing or stale"
+    )
+    detail = (
+        "The stream supervisor found no fresh heartbeat and ran the configured restart command."
+        if restarted
+        else "The stream supervisor found no fresh heartbeat. No restart command is configured "
+        "(set Airflow Variable stream_restart_cmd)."
+    )
+    print(f"ALERT: {detail} at {now}")
     send_alert_email(
-        subject="[Logistics Control Tower] Stream was down and has been restarted",
+        subject=subject,
         html_content=(
-            "<p>The stream supervisor found no fresh output and ran the restart command.</p>"
+            f"<p>{html.escape(detail)}</p>"
             f"<p>Time (UTC): {html.escape(now)}</p>"
             f"<p>DAG run: {run_id}</p>"
         ),
