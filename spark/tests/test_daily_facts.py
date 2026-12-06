@@ -4,6 +4,7 @@ from pathlib import Path
 
 import duckdb
 import pytest
+from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
 from spark.batch_config import get_batch_spark, to_spark_uri
@@ -143,6 +144,11 @@ def test_daily_facts_16_columns_late_events_and_duckdb_parquet(spark, tmp_path: 
         assert s3["is_delivered"] == 0
         assert s3["current_status"] == "picked_up"
         assert s3["fact_date"] == date(2026, 12, 3)
+        assert s3["picked_up_at"] is None
+        assert s3["at_port_at"] is None
+        assert s3["customs_at"] is None
+        assert s3["out_for_delivery_at"] is None
+        assert s3["delivered_at"] is None
 
         carriers = con.execute(f"SELECT carrier_id, name FROM read_parquet('{carriers_glob}') ORDER BY carrier_id").fetchall()
         assert carriers == [("C1", "FastLine"), ("C4", "SlowWave")]
@@ -194,8 +200,130 @@ def test_daily_facts_prefers_silver_delta_events_over_bronze(spark, tmp_path: Pa
     assert summary["facts_count"] == 1
     assert summary["delivered_count"] == 1
 
+    facts_glob = (tmp_path / "gold" / "daily_shipment_facts" / "*.parquet").as_posix()
+    con = duckdb.connect(":memory:")
+    try:
+        rel = con.sql(f"SELECT * FROM read_parquet('{facts_glob}')")
+        row = dict(zip(rel.columns, con.execute(f"SELECT * FROM read_parquet('{facts_glob}')").fetchone()))
+        assert row["current_status"] == "delivered"
+        assert row["is_delivered"] == 1
+        assert row["fact_date"] == date(2026, 12, 2)
+        assert row["delivered_at"].astimezone(timezone.utc) == datetime(2026, 12, 2, 16, 0, tzinfo=timezone.utc)
+    finally:
+        con.close()
 
-def test_run_daily_facts_without_spark_returns_materialized_summary(tmp_path: Path):
+
+def test_run_daily_facts_raises_when_required_inputs_missing(spark, tmp_path: Path):
+    # 1. Missing shipments.json
+    with pytest.raises(FileNotFoundError, match="shipments"):
+        run_daily_facts(data_dir=tmp_path, spark=spark)
+
+    # 2. Missing carriers.json
+    _write_jsonl(
+        tmp_path / "bronze" / "batch" / "shipments.json",
+        [{"shipment_id": "S1", "carrier_id": "C1", "origin_port_id": "ALX", "pickup_time": "2026-12-01T08:00:00Z"}],
+    )
+    with pytest.raises(FileNotFoundError, match="carriers"):
+        run_daily_facts(data_dir=tmp_path, spark=spark)
+
+    # 3. Missing ports.json
+    _write_jsonl(tmp_path / "bronze" / "batch" / "carriers.json", [{"carrier_id": "C1", "name": "FastLine"}])
+    with pytest.raises(FileNotFoundError, match="ports"):
+        run_daily_facts(data_dir=tmp_path, spark=spark)
+
+    # 4. Missing event sources (neither silver Delta nor bronze JSON)
+    _write_jsonl(tmp_path / "bronze" / "batch" / "ports.json", [{"port_id": "ALX", "name": "Alexandria"}])
+    with pytest.raises(FileNotFoundError, match="events"):
+        run_daily_facts(data_dir=tmp_path, spark=spark)
+
+
+def test_run_daily_facts_uses_utc_for_fact_date_and_restores_caller_conf(spark, tmp_path: Path):
+    shipments = [
+        {
+            "shipment_id": "S000030",
+            "origin_port_id": "ALX",
+            "origin": "Alexandria",
+            "origin_lat": 31.20,
+            "origin_lon": 29.92,
+            "destination": "Cairo",
+            "dest_lat": 30.04,
+            "dest_lon": 31.24,
+            "carrier_id": "C1",
+            "lane": "Alexandria-Cairo",
+            "pickup_time": "2026-12-03T01:00:00Z",
+            "promised_date": "2026-12-07T01:00:00Z",
+        }
+    ]
+    events = [
+        {
+            "shipment_id": "S000030",
+            "status": "picked_up",
+            "event_time": "2026-12-03T01:00:00Z",  # In LA this would be 2026-12-02 17:00
+            "ingest_time": "2026-12-03T01:00:05Z",
+        }
+    ]
+    _seed_master(tmp_path, shipments)
+    _write_jsonl(tmp_path / "bronze" / "stream" / "events" / "events_000001.json", events)
+
+    prev_tz = spark.conf.get("spark.sql.session.timeZone")
+    spark.conf.set("spark.sql.session.timeZone", "America/Los_Angeles")
+    try:
+        run_daily_facts(data_dir=tmp_path, spark=spark)
+        assert spark.conf.get("spark.sql.session.timeZone") == "America/Los_Angeles"
+    finally:
+        spark.conf.set("spark.sql.session.timeZone", prev_tz)
+
+    facts_glob = (tmp_path / "gold" / "daily_shipment_facts" / "*.parquet").as_posix()
+    con = duckdb.connect(":memory:")
+    try:
+        fact_date_val = con.execute(f"SELECT fact_date FROM read_parquet('{facts_glob}')").fetchone()[0]
+        assert fact_date_val == date(2026, 12, 3)
+    finally:
+        con.close()
+
+
+def test_run_daily_facts_rejects_null_required_columns(spark, tmp_path: Path):
+    shipments = [
+        {
+            "shipment_id": "S000040",
+            "origin_port_id": "ALX",
+            "origin": "Alexandria",
+            "destination": "Cairo",
+            "carrier_id": None,  # NOT NULL violation!
+            "lane": "Alexandria-Cairo",
+            "pickup_time": "2026-12-01T08:00:00Z",
+            "promised_date": "2026-12-05T08:00:00Z",
+        }
+    ]
+    _seed_master(tmp_path, shipments)
+    with pytest.raises(ValueError, match="carrier_id"):
+        run_daily_facts(data_dir=tmp_path, spark=spark, allow_missing_events=True)
+
+
+def test_run_daily_facts_does_not_stop_active_caller_session(spark, tmp_path: Path):
+    shipments = [
+        {
+            "shipment_id": "S000050",
+            "origin_port_id": "ALX",
+            "origin": "Alexandria",
+            "destination": "Cairo",
+            "carrier_id": "C1",
+            "lane": "Alexandria-Cairo",
+            "pickup_time": "2026-12-01T08:00:00Z",
+            "promised_date": "2026-12-05T08:00:00Z",
+        }
+    ]
+    _seed_master(tmp_path, shipments)
+    summary = run_daily_facts(data_dir=tmp_path, allow_missing_events=True)
+    assert summary["facts_count"] == 1
+    assert SparkSession.getActiveSession() is not None
+    assert spark.range(1).count() == 1
+
+
+def test_run_daily_facts_cold_start_without_active_spark(spark, tmp_path: Path):
+    spark.stop()
+    assert SparkSession.getActiveSession() is None
+
     shipments = [
         {
             "shipment_id": "S000099",
@@ -213,6 +341,7 @@ def test_run_daily_facts_without_spark_returns_materialized_summary(tmp_path: Pa
         }
     ]
     _seed_master(tmp_path, shipments)
-    summary = run_daily_facts(data_dir=tmp_path)
+    summary = run_daily_facts(data_dir=tmp_path, allow_missing_events=True)
     assert summary["facts_count"] == 1
     assert summary["delivered_count"] == 0
+    assert SparkSession.getActiveSession() is None
