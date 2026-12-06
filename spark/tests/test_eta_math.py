@@ -119,3 +119,47 @@ def test_compute_eta_returns_none_on_invalid_inputs(args):
 def test_is_at_risk_returns_false_when_eta_or_promised_missing():
     assert is_at_risk(None, "2026-12-01T13:00:00Z", status="at_port") is False
     assert is_at_risk("2026-12-01T14:00:00Z", None, status="at_port") is False
+
+
+@pytest.mark.parametrize(
+    "coords",
+    [
+        (90.1, 0.0, 0.0, 0.0),
+        (-90.1, 0.0, 0.0, 0.0),
+        (0.0, 180.1, 0.0, 0.0),
+        (0.0, -180.1, 0.0, 0.0),
+    ],
+)
+def test_haversine_rejects_out_of_range_coordinates(coords):
+    with pytest.raises(ValueError):
+        haversine_km(*coords)
+
+
+def test_haversine_accepts_geographic_boundaries():
+    assert haversine_km(90.0, -180.0, -90.0, 180.0) > 20000.0
+
+
+def test_speed_estimation_rejects_negative_direct_speed_even_with_distance_and_hours():
+    trips = [
+        {"carrier_id": "C1", "lane": "Alexandria-Cairo", "speed_kmh": 60.0},
+        {
+            "carrier_id": "C1",
+            "lane": "Alexandria-Cairo",
+            "speed_kmh": -15.0,
+            "distance_km": 200.0,
+            "transit_hours": 2.0,
+        },
+    ]
+    lookup = estimate_carrier_lane_speeds(trips)
+    spd, tier = lookup.resolve("C1", "Alexandria-Cairo")
+    assert tier == "carrier_lane"
+    assert spd == pytest.approx(60.0)
+
+
+def test_compute_eta_returns_none_on_timedelta_overflow():
+    assert compute_eta("2026-12-01T10:00:00Z", 31.20, 29.92, 30.04, 31.24, avg_speed_kmh=1e-9) is None
+
+
+def test_is_at_risk_returns_false_on_malformed_timestamp():
+    assert is_at_risk("not-a-date", "2026-12-01T13:00:00Z", status="picked_up") is False
+    assert is_at_risk("2026-12-01T14:00:00Z", "bad-date", status="picked_up") is False

@@ -6,6 +6,7 @@ from spark.batch_config import (
     EARTH_RADIUS_KM,
     build_batch_paths,
     configure_windows_spark_env,
+    to_spark_uri,
 )
 
 
@@ -43,3 +44,16 @@ def test_configure_windows_spark_env_sets_python_and_locale(monkeypatch):
     assert applied["PYSPARK_DRIVER_PYTHON"] == sys.executable
     assert "-Duser.language=en" in applied["SPARK_JAVA_LOCALE_OPTS"]
     assert "-Duser.country=US" in applied["SPARK_JAVA_LOCALE_OPTS"]
+
+
+def test_build_batch_paths_ignores_empty_tower_data_dir(monkeypatch):
+    monkeypatch.setenv("TOWER_DATA_DIR", "")
+    paths = build_batch_paths()
+    assert paths.data_dir == paths.root / "data"
+
+
+def test_to_spark_uri_preserves_abfss_and_converts_local(tmp_path: Path):
+    abfss = "abfss://silver@adlslogisticsdepi19.dfs.core.windows.net/shipment_status"
+    assert to_spark_uri(abfss) == abfss
+    local_uri = to_spark_uri(tmp_path / "delta_tbl")
+    assert local_uri.startswith("file:/")
