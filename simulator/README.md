@@ -15,10 +15,10 @@ python simulator/generate.py --mode stream       # drops small files every few s
 Useful options: `--shipments N`, `--days N` (backfill), `--out FOLDER`, `--dup-prob P` (0 to 1),
 `--interval SECONDS` and `--speed SIM_SECONDS_PER_REAL_SECOND` (stream).
 
-By default the output goes to the **bronze folder**: `<data dir>/bronze`, where `<data dir>` is
-`$TOWER_DATA_DIR` if set, otherwise `<repo root>/data`. So `--out` points at the bronze folder itself
-(so `--out data/bronze` is the same as the default; never add another `bronze/` inside it).
-This is the layout in `docs/data_contract.md` (Seam 1).
+By default the output goes to the data folder: `$TOWER_DATA_DIR` if set, otherwise `<repo root>/data`.
+Everything is written under `<out>/bronze/` (the layout in `docs/data_contract.md`, Seam 1), so the
+simulator, `scripts/load_local_sample.py`, `spark/eta_job.py` and `spark/stream_job.py` work together
+with no `--out` flag. Do not pass `--out data/bronze` (that would create `data/bronze/bronze/`).
 Delete the folder (or use another `--out`) between runs so runs do not mix.
 
 ## Output
