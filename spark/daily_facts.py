@@ -4,11 +4,12 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from delta.tables import DeltaTable
-from pyspark import SparkContext
 from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 
@@ -16,6 +17,7 @@ from spark.batch_config import (
     BatchPaths,
     build_batch_paths,
     get_batch_spark,
+    has_active_spark,
     join_lakehouse_path,
     spark_has_json_files,
     spark_path_exists,
@@ -172,13 +174,90 @@ def build_dim_ports_df(ports_df: DataFrame) -> DataFrame:
     ).dropDuplicates(["port_id"])
 
 
-def _validate_not_null(df: DataFrame, required_cols: tuple[str, ...], table_name: str) -> None:
-    counts = df.agg(
-        *[F.sum(F.when(F.col(col).isNull(), F.lit(1)).otherwise(F.lit(0))).alias(col) for col in required_cols]
-    ).collect()[0]
-    violations = {col: int(counts[col] or 0) for col in required_cols if (counts[col] or 0) > 0}
+def _validate_and_count(
+    df: DataFrame,
+    required_cols: tuple[str, ...],
+    table_name: str,
+    delivered_col: str | None = None,
+) -> tuple[int, int]:
+    agg_exprs = [F.count(F.lit(1)).alias("_total_rows")]
+    if delivered_col is not None:
+        agg_exprs.append(
+            F.sum(F.when(F.col(delivered_col) == 1, F.lit(1)).otherwise(F.lit(0))).alias("_delivered_rows")
+        )
+    agg_exprs.extend(
+        F.sum(F.when(F.col(col).isNull(), F.lit(1)).otherwise(F.lit(0))).alias(f"_null_{col}")
+        for col in required_cols
+    )
+    row = df.agg(*agg_exprs).collect()[0]
+    violations = {col: int(row[f"_null_{col}"] or 0) for col in required_cols if (row[f"_null_{col}"] or 0) > 0}
     if violations:
         raise ValueError(f"{table_name} contains NULLs in required NOT NULL columns: {violations}")
+    total_rows = int(row["_total_rows"] or 0)
+    delivered_rows = int(row["_delivered_rows"] or 0) if delivered_col is not None else 0
+    return total_rows, delivered_rows
+
+
+def _hadoop_fs_and_path(spark: SparkSession, uri: str) -> tuple[Any, Any]:
+    hconf = spark._jsc.hadoopConfiguration()
+    hpath = spark._jvm.org.apache.hadoop.fs.Path(uri)
+    return hpath.getFileSystem(hconf), hpath
+
+
+def _write_parquet_bundle(
+    spark: SparkSession,
+    exports: list[tuple[DataFrame, str]],
+    run_id: str,
+) -> None:
+    """Stage all Parquet exports first, then swap atomically with rollback on failure."""
+    staged: list[tuple[str, str, str]] = []
+    swapped: list[tuple[str, str, str, bool]] = []
+    try:
+        for df, target_uri in exports:
+            base = target_uri.rstrip("/")
+            stage_uri = f"{base}._staging_{run_id}"
+            backup_uri = f"{base}._backup_{run_id}"
+            staged.append((target_uri, stage_uri, backup_uri))
+            df.write.mode("overwrite").parquet(stage_uri)
+
+        for target_uri, stage_uri, backup_uri in staged:
+            fs, target_p = _hadoop_fs_and_path(spark, target_uri)
+            _, stage_p = _hadoop_fs_and_path(spark, stage_uri)
+            _, backup_p = _hadoop_fs_and_path(spark, backup_uri)
+            had_existing = bool(fs.exists(target_p))
+            if had_existing:
+                if fs.exists(backup_p):
+                    fs.delete(backup_p, True)
+                if not fs.rename(target_p, backup_p):
+                    raise OSError(f"Failed to move existing Gold directory to backup: {target_uri}")
+            if not fs.rename(stage_p, target_p):
+                if had_existing and fs.exists(backup_p):
+                    fs.rename(backup_p, target_p)
+                raise OSError(f"Failed to promote staged Gold directory: {target_uri}")
+            swapped.append((target_uri, stage_uri, backup_uri, had_existing))
+
+        for _, _, backup_uri, had_existing in swapped:
+            if had_existing:
+                fs, backup_p = _hadoop_fs_and_path(spark, backup_uri)
+                if fs.exists(backup_p):
+                    fs.delete(backup_p, True)
+    except Exception:
+        for target_uri, _, backup_uri, had_existing in reversed(swapped):
+            fs, target_p = _hadoop_fs_and_path(spark, target_uri)
+            _, backup_p = _hadoop_fs_and_path(spark, backup_uri)
+            if fs.exists(target_p):
+                fs.delete(target_p, True)
+            if had_existing and fs.exists(backup_p):
+                fs.rename(backup_p, target_p)
+        raise
+    finally:
+        for _, stage_uri, _ in staged:
+            try:
+                fs, stage_p = _hadoop_fs_and_path(spark, stage_uri)
+                if fs.exists(stage_p):
+                    fs.delete(stage_p, True)
+            except Exception:
+                pass
 
 
 @contextmanager
@@ -201,12 +280,10 @@ def run_daily_facts(
 ) -> dict[str, Any]:
     """Build and write Gold Parquet tables (daily_shipment_facts, dim_carriers, dim_ports)."""
     paths = build_batch_paths(data_dir=data_dir)
-    owns_spark = (
-        spark is None
-        and SparkSession.getActiveSession() is None
-        and SparkContext._active_spark_context is None
-    )
+    owns_spark = spark is None and not has_active_spark()
     session = spark or get_batch_spark("lct-daily-facts")
+    run_id = f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}_{uuid4().hex[:8]}"
+    cached_dfs: list[DataFrame] = []
     try:
         with _utc_parquet_session_conf(session):
             shipments_df = _read_json_checked(
@@ -220,29 +297,33 @@ def run_daily_facts(
             )
             events_df = _read_events_source(session, paths, allow_missing_events=allow_missing_events)
 
-            facts_df = build_daily_facts_df(shipments_df, events_df)
-            dim_carriers_df = build_dim_carriers_df(carriers_df)
-            dim_ports_df = build_dim_ports_df(ports_df)
+            facts_df = build_daily_facts_df(shipments_df, events_df).persist()
+            dim_carriers_df = build_dim_carriers_df(carriers_df).persist()
+            dim_ports_df = build_dim_ports_df(ports_df).persist()
+            cached_dfs = [facts_df, dim_carriers_df, dim_ports_df]
 
-            _validate_not_null(facts_df, FACT_NOT_NULL_COLUMNS, "daily_shipment_facts")
-            _validate_not_null(dim_carriers_df, CARRIER_NOT_NULL_COLUMNS, "dim_carriers")
-            _validate_not_null(dim_ports_df, PORT_NOT_NULL_COLUMNS, "dim_ports")
+            facts_count, delivered_count = _validate_and_count(
+                facts_df, FACT_NOT_NULL_COLUMNS, "daily_shipment_facts", delivered_col="is_delivered"
+            )
+            carriers_count, _ = _validate_and_count(dim_carriers_df, CARRIER_NOT_NULL_COLUMNS, "dim_carriers")
+            ports_count, _ = _validate_and_count(dim_ports_df, PORT_NOT_NULL_COLUMNS, "dim_ports")
 
             facts_uri = to_spark_uri(paths.gold_daily_shipment_facts)
             carriers_uri = to_spark_uri(paths.gold_dim_carriers)
             ports_uri = to_spark_uri(paths.gold_dim_ports)
 
-            facts_df.write.mode("overwrite").parquet(facts_uri)
-            dim_carriers_df.write.mode("overwrite").parquet(carriers_uri)
-            dim_ports_df.write.mode("overwrite").parquet(ports_uri)
-
-            written_facts = session.read.parquet(facts_uri)
-            facts_count = written_facts.count()
-            delivered_count = written_facts.filter(F.col("is_delivered") == 1).count()
-            carriers_count = session.read.parquet(carriers_uri).count()
-            ports_count = session.read.parquet(ports_uri).count()
+            _write_parquet_bundle(
+                session,
+                [
+                    (facts_df, facts_uri),
+                    (dim_carriers_df, carriers_uri),
+                    (dim_ports_df, ports_uri),
+                ],
+                run_id=run_id,
+            )
 
             return {
+                "run_id": run_id,
                 "facts_count": facts_count,
                 "delivered_count": delivered_count,
                 "carriers_count": carriers_count,
@@ -252,6 +333,11 @@ def run_daily_facts(
                 "ports_path": ports_uri,
             }
     finally:
+        for df in cached_dfs:
+            try:
+                df.unpersist()
+            except Exception:
+                pass
         if owns_spark:
             session.stop()
 
@@ -271,7 +357,7 @@ def main() -> None:
     args = parser.parse_args()
     summary = run_daily_facts(data_dir=args.data_dir, allow_missing_events=args.allow_missing_events)
     print(
-        f"Daily facts Parquet complete -> {summary['facts_path']} | "
+        f"Daily facts Parquet complete (run_id={summary['run_id']}) -> {summary['facts_path']} | "
         f"facts={summary['facts_count']}, delivered={summary['delivered_count']}, "
         f"carriers={summary['carriers_count']}, ports={summary['ports_count']}"
     )

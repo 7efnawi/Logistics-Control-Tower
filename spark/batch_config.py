@@ -161,6 +161,14 @@ def spark_has_json_files(spark: "SparkSession | None", directory: Path | str) ->
     return local_dir.exists() and any(local_dir.glob("*.json"))
 
 
+def has_active_spark() -> bool:
+    """Return True if a SparkSession or SparkContext is already active in this process."""
+    from pyspark import SparkContext
+    from pyspark.sql import SparkSession
+
+    return SparkSession.getActiveSession() is not None or SparkContext._active_spark_context is not None
+
+
 def get_batch_spark(app_name: str = "tower-batch", shuffle_partitions: int = 4) -> "SparkSession":
     """Create a Delta-enabled SparkSession with UTC timezone, TIMESTAMP_MICROS Parquet, and ASCII JVM locale."""
     from delta import configure_spark_with_delta_pip

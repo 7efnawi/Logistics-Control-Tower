@@ -17,18 +17,18 @@ from spark.batch_config import (
     BatchPaths,
     build_batch_paths,
     get_batch_spark,
+    has_active_spark,
+    join_lakehouse_path,
+    spark_has_json_files,
+    spark_path_exists,
     to_spark_uri,
 )
 from spark.eta_math import SpeedLookup, estimate_carrier_lane_speeds, haversine_km, parse_utc_timestamp
 
 
-def _has_json_files(directory: Path) -> bool:
-    return directory.exists() and any(directory.glob("*.json"))
-
-
 def _read_shipments(spark: SparkSession, paths: BatchPaths) -> DataFrame:
-    shipments_file = paths.bronze_batch_dir / "shipments.json"
-    if not shipments_file.exists():
+    shipments_file = join_lakehouse_path(paths.bronze_batch_dir, "shipments.json")
+    if not spark_path_exists(spark, shipments_file):
         raise FileNotFoundError(f"Missing shipments master file: {shipments_file}")
     return (
         spark.read.json(to_spark_uri(shipments_file))
@@ -45,8 +45,8 @@ def _read_events(spark: SparkSession, paths: BatchPaths) -> DataFrame | None:
     events_uri = to_spark_uri(paths.silver_shipment_events)
     if DeltaTable.isDeltaTable(spark, events_uri):
         df = spark.read.format("delta").load(events_uri)
-    elif _has_json_files(paths.bronze_events_dir):
-        df = spark.read.json(to_spark_uri(paths.bronze_events_dir))
+    elif spark_has_json_files(spark, paths.bronze_events_dir):
+        df = spark.read.json(to_spark_uri(join_lakehouse_path(paths.bronze_events_dir, "*.json")))
     else:
         return None
     return df.withColumn("event_time", F.to_timestamp("event_time")).withColumn(
@@ -92,10 +92,10 @@ def _read_status(
 
 
 def _read_gps_all(spark: SparkSession, paths: BatchPaths) -> DataFrame | None:
-    if not _has_json_files(paths.bronze_gps_dir):
+    if not spark_has_json_files(spark, paths.bronze_gps_dir):
         return None
     return (
-        spark.read.json(to_spark_uri(paths.bronze_gps_dir))
+        spark.read.json(to_spark_uri(join_lakehouse_path(paths.bronze_gps_dir, "*.json")))
         .withColumn("ping_time", F.to_timestamp("ping_time"))
         .withColumn("ingest_time", F.to_timestamp("ingest_time"))
         .withColumn("lat", F.col("lat").cast("double"))
@@ -424,7 +424,7 @@ def run_eta_job(
 ) -> list[dict[str, Any]]:
     """Execute end-to-end ETA enrichment, write silver/shipment_status Delta, and return materialized rows."""
     paths = build_batch_paths(data_dir=data_dir)
-    owns_spark = spark is None
+    owns_spark = spark is None and not has_active_spark()
     session = spark or get_batch_spark("lct-eta-job")
     try:
         out_df, _ = _execute_eta_pipeline(session, paths, as_of_time=as_of_time, status_mode=status_mode)

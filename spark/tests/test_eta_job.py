@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
 from spark.batch_config import DEFAULT_SPEED_KMH, get_batch_spark, to_spark_uri
@@ -305,6 +306,35 @@ def test_batch_mode_updates_delivered_status_and_inserts_new_shipments(spark, tm
     assert second_rows["S000030"]["ETA"] is None
     assert second_rows["S000031"]["status"] == "picked_up"
     assert second_rows["S000031"]["at_risk"] is True
+
+
+def test_run_eta_job_does_not_stop_active_caller_session(spark, tmp_path: Path):
+    shipments = [
+        {
+            "shipment_id": "S000035",
+            "origin_port_id": "ALX",
+            "origin": "Alexandria",
+            "origin_lat": 31.20,
+            "origin_lon": 29.92,
+            "destination": "Cairo",
+            "dest_lat": 30.04,
+            "dest_lon": 31.24,
+            "carrier_id": "C1",
+            "lane": "Alexandria-Cairo",
+            "pickup_time": "2026-12-01T08:00:00Z",
+            "promised_date": "2026-12-02T08:00:00Z",
+        }
+    ]
+    events = [
+        {"shipment_id": "S000035", "status": "picked_up", "event_time": "2026-12-01T08:00:00Z", "ingest_time": "2026-12-01T08:00:05Z"},
+    ]
+    _write_jsonl(tmp_path / "bronze" / "batch" / "shipments.json", shipments)
+    _write_jsonl(tmp_path / "bronze" / "stream" / "events" / "events_000001.json", events)
+
+    rows = run_eta_job(data_dir=tmp_path)
+    assert len(rows) == 1
+    assert SparkSession.getActiveSession() is not None
+    assert spark.range(1).count() == 1
 
 
 def test_run_eta_job_without_spark_returns_materialized_rows(spark, tmp_path: Path):

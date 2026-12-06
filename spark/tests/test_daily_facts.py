@@ -320,6 +320,62 @@ def test_run_daily_facts_does_not_stop_active_caller_session(spark, tmp_path: Pa
     assert spark.range(1).count() == 1
 
 
+def test_run_daily_facts_preserves_prior_gold_when_later_write_fails(spark, tmp_path: Path, monkeypatch):
+    shipments_v1 = [
+        {
+            "shipment_id": "S_V1",
+            "origin_port_id": "ALX",
+            "origin": "Alexandria",
+            "destination": "Cairo",
+            "carrier_id": "C1",
+            "lane": "Alexandria-Cairo",
+            "pickup_time": "2026-12-01T08:00:00Z",
+            "promised_date": "2026-12-05T08:00:00Z",
+        }
+    ]
+    _seed_master(tmp_path, shipments_v1)
+    first = run_daily_facts(data_dir=tmp_path, spark=spark, allow_missing_events=True)
+    assert first["run_id"]
+
+    # Now attempt a v2 run whose third staged write (dim_ports) fails mid-bundle
+    shipments_v2 = [
+        {
+            "shipment_id": "S_V2",
+            "origin_port_id": "ALX",
+            "origin": "Alexandria",
+            "destination": "Cairo",
+            "carrier_id": "C1",
+            "lane": "Alexandria-Cairo",
+            "pickup_time": "2026-12-02T08:00:00Z",
+            "promised_date": "2026-12-06T08:00:00Z",
+        }
+    ]
+    _seed_master(tmp_path, shipments_v2)
+
+    from pyspark.sql import DataFrameWriter
+
+    orig_parquet = DataFrameWriter.parquet
+
+    def _fail_on_ports(self, path, *args, **kwargs):
+        if "dim_ports" in str(path):
+            raise RuntimeError("Simulated ADLS transient write failure")
+        return orig_parquet(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(DataFrameWriter, "parquet", _fail_on_ports)
+    with pytest.raises(RuntimeError, match="Simulated ADLS transient write failure"):
+        run_daily_facts(data_dir=tmp_path, spark=spark, allow_missing_events=True)
+
+    # Prior v1 Gold export must remain completely intact and staging dirs cleaned up
+    facts_glob = (tmp_path / "gold" / "daily_shipment_facts" / "*.parquet").as_posix()
+    con = duckdb.connect(":memory:")
+    try:
+        ids = [r[0] for r in con.execute(f"SELECT shipment_id FROM read_parquet('{facts_glob}')").fetchall()]
+        assert ids == ["S_V1"]
+    finally:
+        con.close()
+    assert not list((tmp_path / "gold").glob("*._staging_*"))
+
+
 def test_run_daily_facts_cold_start_without_active_spark(spark, tmp_path: Path):
     spark.stop()
     assert SparkSession.getActiveSession() is None
