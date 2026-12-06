@@ -19,7 +19,7 @@ By default the output goes to the data folder: `$TOWER_DATA_DIR` if set, otherwi
 Everything is written under `<out>/bronze/` (the layout in `docs/data_contract.md`, Seam 1), so the
 simulator, `scripts/load_local_sample.py`, `spark/eta_job.py` and `spark/stream_job.py` work together
 with no `--out` flag. Do not pass `--out data/bronze` (that would create `data/bronze/bronze/`).
-Delete `<out>/bronze/` (or use another `--out`) between runs so runs do not mix. The simulator and `scripts/load_local_sample.py` both read `TOWER_DATA_DIR` (default `<repo root>/data`). If you pass `--out FOLDER` to the simulator, set `TOWER_DATA_DIR` to that same folder before running the loader; otherwise leave both at the default.
+For an isolated run, use a fresh `--out` folder (with `TOWER_DATA_DIR` set to it); deleting only `<out>/bronze/` does not reset downstream state such as the `silver/` Delta tables. The simulator and `scripts/load_local_sample.py` both read `TOWER_DATA_DIR` (default `<repo root>/data`). If you pass `--out FOLDER` to the simulator, set `TOWER_DATA_DIR` to that same folder before running the loader; otherwise leave both at the default.
 
 ## Output
 
