@@ -19,17 +19,27 @@ with DAG(
 ) as dag:
     refresh_master = BashOperator(
         task_id="refresh_master_data",
-        # The simulator writes the master data under <data>/bronze/batch/.
-        # Fail fast if any of the three files is missing or empty.
+        # Local mode requires simulator master JSON files under <data>/bronze/batch/.
+        # Synapse mode logs local files if present, or skips so ADLS/lct_dw runs proceed.
         bash_command=(
             "set -euo pipefail; "
-            "BATCH_DIR=/opt/airflow/data/bronze/batch; "
-            "for f in carriers ports shipments; do "
-            "  if [ ! -s \"$BATCH_DIR/$f.json\" ]; then "
-            "    echo \"ERROR: missing or empty $BATCH_DIR/$f.json (run simulator/generate.py first)\"; "
-            "    exit 1; "
+            "TARGET='{{ var.value.get(\"dbt_target\", \"local\") }}'; "
+            "BATCH_DIR=\"${TOWER_DATA_DIR:-/opt/airflow/data}/bronze/batch\"; "
+            "case \"$TARGET\" in "
+            "  local|synapse) ;; "
+            "  *) echo \"ERROR: Invalid dbt_target '$TARGET' (expected 'local' or 'synapse').\" >&2; exit 1 ;; "
+            "esac; "
+            "for stem in carriers ports shipments; do "
+            "  file=\"$BATCH_DIR/$stem.json\"; "
+            "  if [ ! -s \"$file\" ]; then "
+            "    if [ \"$TARGET\" = 'local' ]; then "
+            "      echo \"ERROR: missing or empty $file (run simulator/generate.py first)\" >&2; "
+            "      exit 1; "
+            "    fi; "
+            "    echo \"INFO: dbt_target=synapse — skipping missing local $BATCH_DIR (ADLS/lct_dw mode).\"; "
+            "    exit 0; "
             "  fi; "
-            "  echo \"$f.json OK ($(wc -l < \"$BATCH_DIR/$f.json\") rows)\"; "
+            "  echo \"$stem.json OK ($(wc -l < \"$file\") rows)\"; "
             "done; "
             "echo 'master data present'"
         ),
