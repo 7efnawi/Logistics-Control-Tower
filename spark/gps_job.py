@@ -55,7 +55,8 @@ def process_batch(batch_df: DataFrame, batch_id: int) -> None:
         (DeltaTable.forPath(spark, str(config.SILVER_LAST_PING)).alias("t")
             .merge(latest.alias("s"), "t.shipment_id = s.shipment_id")
             .whenMatchedUpdate(
-                condition="s.ping_time > t.ping_time",
+                condition=("s.ping_time IS NOT NULL AND "
+                           "(t.ping_time IS NULL OR s.ping_time > t.ping_time)"),
                 set={"lat": "s.lat", "lon": "s.lon",
                      "speed_kmh": "s.speed_kmh", "ping_time": "s.ping_time"})
             .whenNotMatchedInsertAll()
@@ -77,6 +78,7 @@ def main() -> None:
     spark = get_spark()
     ensure_table(spark)
 
+    config.BRONZE_GPS.mkdir(parents=True, exist_ok=True)
     stream = (spark.readStream
               .schema(GPS_SCHEMA)
               .option("maxFilesPerTrigger", 50)

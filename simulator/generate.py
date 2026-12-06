@@ -143,7 +143,7 @@ def build_events(shp, timeline, rng):
             delay = timedelta(hours=rng.uniform(1, 48))       # late event
         else:
             delay = timedelta(seconds=rng.randint(1, 30))
-            events.append({
+        events.append({
             "event_id": make_event_id(shp["shipment_id"], status, isoz(et)),
             "shipment_id": shp["shipment_id"],
             "status": status,
