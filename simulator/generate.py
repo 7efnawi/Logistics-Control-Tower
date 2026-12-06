@@ -136,6 +136,7 @@ def make_event_id(shipment_id, status, event_time):
     raw = f"{shipment_id}|{status}|{event_time}"
     return hashlib.sha1(raw.encode()).hexdigest()[:24]
 
+    
 def build_events(shp, timeline, rng):
     events = []
     for status, et in timeline:
@@ -151,7 +152,6 @@ def build_events(shp, timeline, rng):
             "ingest_time": isoz(et + delay),
         })
     return events
-
 
 
 def generate(n, window_start, window_end, rng):
