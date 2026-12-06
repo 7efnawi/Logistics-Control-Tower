@@ -1,0 +1,29 @@
+version: 2
+
+models:
+  - name: int_shipment_milestones
+    description: >
+      Single source of truth for per-shipment milestone durations (port dwell hours,
+      customs clearance hours, total transit hours) and SLA compliance (is_on_time,
+      delay_hours). Ensures all 4 KPI marts share identical business definitions.
+    columns:
+      - name: shipment_id
+        description: Unique shipment identifier (grain = 1 row per shipment).
+        data_tests:
+          - unique
+          - not_null
+      - name: carrier_name
+        description: Carrier display name joined from stg_carriers.
+        data_tests:
+          - not_null
+      - name: origin_port_name
+        description: Origin port name joined from stg_ports.
+        data_tests:
+          - not_null
+      - name: is_on_time
+        description: "1 if delivered_at <= promised_at, 0 if late, NULL if still in progress."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false

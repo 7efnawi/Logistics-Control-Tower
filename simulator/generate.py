@@ -1,24 +1,25 @@
 """
-Logistics Control Tower - Simulator v1
+Logistics Control Tower - Simulator v1.1
 
 Modes:
   sample    small dataset (default 20 shipments) written at once  -> send to the team on day 1
   backfill  3 months of history written at once                   -> for carrier scorecards
   stream    drops small JSON files into a folder every few seconds -> Spark reads it as a stream
 
-Output (JSON Lines, one record per line, files end with .json):
-  <out>/batch/carriers.json
-  <out>/batch/ports.json
-  <out>/batch/shipments.json
-  <out>/stream/events/events_000001.json   status events
-  <out>/stream/gps/gps_000001.json         GPS pings
+Output (JSON Lines, one record per line, files end with .json).
+Default <out> is the data folder: $TOWER_DATA_DIR if set, otherwise <repo root>/data.
+Everything goes under <out>/bronze/, the layout in docs/data_contract.md (Seam 1):
+  <out>/bronze/batch/carriers.json
+  <out>/bronze/batch/ports.json
+  <out>/bronze/batch/shipments.json
+  <out>/bronze/stream/events/events_000001.json   status events
+  <out>/bronze/stream/gps/gps_000001.json         GPS pings
 
 Examples:
-  python generate.py --mode sample
-  python generate.py --mode backfill --shipments 3000 --days 90
-  python generate.py --mode stream --shipments 100 --interval 5 --speed 600
+  python simulator/generate.py --mode sample
+  python simulator/generate.py --mode backfill --shipments 3000 --days 90
+  python simulator/generate.py --mode stream --shipments 100 --interval 5 --speed 600
 """
-import hashlib
 import argparse
 import json
 import os
@@ -57,6 +58,11 @@ LATE_EVENT_PROB = 0.05     # status event arrives hours late (event_time << inge
 STUCK_PROB = 0.08          # shipment sits > 48h in one status
 SILENT_PROB = 0.06         # GPS goes quiet for > 6h
 PING_EVERY_HOURS = 2
+DUPLICATE_PROB = 0.02      # the same status event is delivered twice (same event_id) -> tests dedupe
+
+
+# Data folder shared with the other roles (an empty TOWER_DATA_DIR counts as unset)
+DEFAULT_OUT = os.environ.get("TOWER_DATA_DIR") or str(Path(__file__).resolve().parents[1] / "data")
 
 
 def isoz(dt):
@@ -131,12 +137,12 @@ def build_pings(shp, timeline, rng):
         t += timedelta(hours=PING_EVERY_HOURS)
     return pings
 
-def make_event_id(shipment_id, status, event_time):
-    """ID ثابت: نفس الحدث بيطلع دايماً بنفس الـ ID، فالـ replay ما يعملش تكرار."""
-    raw = f"{shipment_id}|{status}|{event_time}"
-    return hashlib.sha1(raw.encode()).hexdigest()[:24]
 
-    
+def event_location(shp, status):
+    """Where the event happened: origin port until customs, destination city after."""
+    return shp["destination"] if status in ("out_for_delivery", "delivered") else shp["origin"]
+
+
 def build_events(shp, timeline, rng):
     events = []
     for status, et in timeline:
@@ -145,13 +151,27 @@ def build_events(shp, timeline, rng):
         else:
             delay = timedelta(seconds=rng.randint(1, 30))
         events.append({
-            "event_id": make_event_id(shp["shipment_id"], status, isoz(et)),
+            "event_id": f'{shp["shipment_id"]}:{status}',    # unique + stable, e.g. S000001:at_port
             "shipment_id": shp["shipment_id"],
             "status": status,
             "event_time": isoz(et),
+            "location": event_location(shp, status),
             "ingest_time": isoz(et + delay),
         })
     return events
+
+
+def add_duplicates(events, seed, prob=DUPLICATE_PROB):
+    """Re-deliver some events a little later. Uses its own RNG so the rest of the data is unchanged."""
+    rng = random.Random(seed + 1)
+    extra = []
+    for e in events:
+        if rng.random() < prob:
+            dup = dict(e)
+            dup["ingest_time"] = isoz(datetime.strptime(e["ingest_time"], "%Y-%m-%dT%H:%M:%SZ")
+                                      + timedelta(seconds=rng.randint(5, 300)))
+            extra.append(dup)
+    return events + extra
 
 
 def generate(n, window_start, window_end, rng):
@@ -180,17 +200,17 @@ def write_atomic(path, records):
 
 
 def write_batch(out, shipments):
-    write_atomic(Path(out) / "batch" / "carriers.json",
+    write_atomic(Path(out) / "bronze" / "batch" / "carriers.json",
                  [{k: c[k] for k in ("carrier_id", "name")} for c in CARRIERS])
-    write_atomic(Path(out) / "batch" / "ports.json", PORTS)
-    write_atomic(Path(out) / "batch" / "shipments.json", shipments)
+    write_atomic(Path(out) / "bronze" / "batch" / "ports.json", PORTS)
+    write_atomic(Path(out) / "bronze" / "batch" / "shipments.json", shipments)
 
 
 def write_chunks(out, kind, prefix, records, chunk=200, start_seq=1):
     records = sorted(records, key=lambda r: r["ingest_time"])
     seq = start_seq
     for i in range(0, len(records), chunk):
-        write_atomic(Path(out) / "stream" / kind / f"{prefix}_{seq:06d}.json", records[i:i + chunk])
+        write_atomic(Path(out) / "bronze" / "stream" / kind / f"{prefix}_{seq:06d}.json", records[i:i + chunk])
         seq += 1
     return seq
 
@@ -200,6 +220,7 @@ def run_static(args, rng):
     now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
     days = args.days if args.mode == "backfill" else 5
     shipments, events, pings = generate(args.shipments, now - timedelta(days=days), now, rng)
+    events = add_duplicates(events, args.seed, args.dup_prob)
     # only keep what would already have arrived by "now" (some shipments stay in progress)
     events = [e for e in events if e["ingest_time"] <= isoz(now)]
     pings = [p for p in pings if p["ingest_time"] <= isoz(now)]
@@ -214,6 +235,7 @@ def run_stream(args, rng):
     now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
     window_start = now - timedelta(hours=args.spread_hours)
     shipments, events, pings = generate(args.shipments, window_start, now, rng)
+    events = add_duplicates(events, args.seed, args.dup_prob)
     write_batch(args.out, shipments)
     pending = sorted(events + pings, key=lambda r: r["ingest_time"])
     sim_now = window_start
@@ -227,10 +249,10 @@ def run_stream(args, rng):
         ev = [r for r in ready if "status" in r]
         gp = [r for r in ready if "ping_time" in r]
         if ev:
-            write_atomic(Path(args.out) / "stream" / "events" / f"events_{ev_seq:06d}.json", ev)
+            write_atomic(Path(args.out) / "bronze" / "stream" / "events" / f"events_{ev_seq:06d}.json", ev)
             ev_seq += 1
         if gp:
-            write_atomic(Path(args.out) / "stream" / "gps" / f"gps_{gps_seq:06d}.json", gp)
+            write_atomic(Path(args.out) / "bronze" / "stream" / "gps" / f"gps_{gps_seq:06d}.json", gp)
             gps_seq += 1
         print(f"sim_time={cut}  events={len(ev)}  pings={len(gp)}  left={len(pending)}")
         time.sleep(args.interval)
@@ -242,12 +264,15 @@ def main():
     p.add_argument("--mode", choices=["sample", "backfill", "stream"], default="sample")
     p.add_argument("--shipments", type=int, default=None)
     p.add_argument("--days", type=int, default=90, help="history length for backfill")
-    p.add_argument("--out", default="data")
+    p.add_argument("--out", default=DEFAULT_OUT, help="data folder (files go under <out>/bronze/), default: $TOWER_DATA_DIR or <repo root>/data")
+    p.add_argument("--dup-prob", type=float, default=DUPLICATE_PROB, help="chance an event is delivered twice")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--interval", type=float, default=5, help="stream: real seconds between files")
     p.add_argument("--speed", type=float, default=600, help="stream: simulated seconds per real second")
     p.add_argument("--spread-hours", type=int, default=48, help="stream: shipments start within the last N sim hours")
     args = p.parse_args()
+    if not 0.0 <= args.dup_prob <= 1.0:
+        p.error("--dup-prob must be between 0.0 and 1.0")
     if args.shipments is None:
         args.shipments = {"sample": 20, "backfill": 3000, "stream": 100}[args.mode]
     rng = random.Random(args.seed)

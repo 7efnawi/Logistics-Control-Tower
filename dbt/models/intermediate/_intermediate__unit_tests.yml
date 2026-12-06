@@ -1,0 +1,174 @@
+version: 2
+
+unit_tests:
+  - name: test_int_milestones_on_time_and_durations
+    description: >
+      Verify port_dwell_hours, customs_hours, total_transit_hours, and is_on_time = 1
+      for an on-time delivered shipment.
+    model: int_shipment_milestones
+    given:
+      - input: ref('stg_daily_shipment_facts')
+        rows:
+          - shipment_id: 'S000001'
+            fact_date: '2026-10-02'
+            carrier_id: 'C1'
+            origin_port_id: 'ALX'
+            origin_port_name: 'Alexandria'
+            destination_city: 'Cairo'
+            lane: 'Alexandria-Cairo'
+            current_status: 'delivered'
+            is_delivered: 1
+            scheduled_pickup_at: '2026-10-01 08:00:00'
+            promised_at: '2026-10-03 18:00:00'
+            picked_up_at: '2026-10-01 08:00:00'
+            at_port_at: '2026-10-01 14:00:00'
+            customs_at: '2026-10-01 20:00:00'
+            out_for_delivery_at: '2026-10-02 08:00:00'
+            delivered_at: '2026-10-02 14:00:00'
+      - input: ref('stg_carriers')
+        rows:
+          - {carrier_id: 'C1', carrier_name: 'FastLine'}
+      - input: ref('stg_ports')
+        rows:
+          - {port_id: 'ALX', port_name: 'Alexandria'}
+    expect:
+      rows:
+        - shipment_id: 'S000001'
+          carrier_name: 'FastLine'
+          origin_port_name: 'Alexandria'
+          pickup_month: '2026-10-01'
+          delivery_month: '2026-10-01'
+          port_dwell_hours: 6.0
+          customs_hours: 12.0
+          total_transit_hours: 30.0
+          is_on_time: 1
+          delay_hours: 0.0
+
+  - name: test_int_milestones_late_and_exact_boundary
+    description: >
+      Verify delivered_at > promised_at sets is_on_time = 0 and delay_hours > 0,
+      while delivered_at == promised_at counts as on-time (is_on_time = 1).
+    model: int_shipment_milestones
+    given:
+      - input: ref('stg_daily_shipment_facts')
+        rows:
+          - shipment_id: 'S000002'
+            fact_date: '2026-10-05'
+            carrier_id: 'C4'
+            origin_port_id: 'PSD'
+            origin_port_name: 'Port Said'
+            destination_city: 'Asyut'
+            lane: 'Port Said-Asyut'
+            current_status: 'delivered'
+            is_delivered: 1
+            scheduled_pickup_at: '2026-10-01 00:00:00'
+            promised_at: '2026-10-05 10:00:00'
+            picked_up_at: '2026-10-01 00:00:00'
+            at_port_at: '2026-10-01 10:00:00'
+            customs_at: '2026-10-02 10:00:00'
+            out_for_delivery_at: '2026-10-04 10:00:00'
+            delivered_at: '2026-10-05 12:00:00'
+          - shipment_id: 'S000003'
+            fact_date: '2026-10-05'
+            carrier_id: 'C1'
+            origin_port_id: 'PSD'
+            origin_port_name: 'Port Said'
+            destination_city: 'Cairo'
+            lane: 'Port Said-Cairo'
+            current_status: 'delivered'
+            is_delivered: 1
+            scheduled_pickup_at: '2026-10-01 00:00:00'
+            promised_at: '2026-10-05 10:00:00'
+            picked_up_at: '2026-10-01 00:00:00'
+            at_port_at: '2026-10-01 05:00:00'
+            customs_at: '2026-10-02 05:00:00'
+            out_for_delivery_at: '2026-10-04 05:00:00'
+            delivered_at: '2026-10-05 10:00:00'
+      - input: ref('stg_carriers')
+        rows:
+          - {carrier_id: 'C4', carrier_name: 'SlowWave'}
+          - {carrier_id: 'C1', carrier_name: 'FastLine'}
+      - input: ref('stg_ports')
+        rows:
+          - {port_id: 'PSD', port_name: 'Port Said'}
+    expect:
+      rows:
+        - {shipment_id: 'S000002', is_on_time: 0, delay_hours: 2.0}
+        - {shipment_id: 'S000003', is_on_time: 1, delay_hours: 0.0}
+
+  - name: test_int_milestones_in_progress_null_metrics
+    description: >
+      Verify in-progress shipments without completion milestones keep null KPI metrics
+      so they do not skew delivered or duration averages.
+    model: int_shipment_milestones
+    given:
+      - input: ref('stg_daily_shipment_facts')
+        rows:
+          - shipment_id: 'S000004'
+            fact_date: '2026-10-02'
+            carrier_id: 'C2'
+            origin_port_id: 'DAM'
+            origin_port_name: 'Damietta'
+            destination_city: 'Tanta'
+            lane: 'Damietta-Tanta'
+            current_status: 'at_port'
+            is_delivered: 0
+            scheduled_pickup_at: '2026-10-01 10:00:00'
+            promised_at: '2026-10-06 10:00:00'
+            picked_up_at: '2026-10-01 10:00:00'
+            at_port_at: '2026-10-02 02:00:00'
+            customs_at: null
+            out_for_delivery_at: null
+            delivered_at: null
+      - input: ref('stg_carriers')
+        rows:
+          - {carrier_id: 'C2', carrier_name: 'NileCargo'}
+      - input: ref('stg_ports')
+        rows:
+          - {port_id: 'DAM', port_name: 'Damietta'}
+    expect:
+      rows:
+        - shipment_id: 'S000004'
+          delivery_month: null
+          port_dwell_hours: null
+          customs_hours: null
+          total_transit_hours: null
+          is_on_time: null
+          delay_hours: null
+
+  - name: test_int_milestones_inverted_timestamps_return_null
+    description: >
+      Verify out-of-order or corrupt milestone timestamps (end < start) produce
+      NULL durations rather than negative port dwell, customs, or transit hours.
+    model: int_shipment_milestones
+    given:
+      - input: ref('stg_daily_shipment_facts')
+        rows:
+          - shipment_id: 'S000005'
+            fact_date: '2026-10-03'
+            carrier_id: 'C3'
+            origin_port_id: 'ALX'
+            origin_port_name: 'Alexandria'
+            destination_city: 'Giza'
+            lane: 'Alexandria-Giza'
+            current_status: 'delivered'
+            is_delivered: 1
+            scheduled_pickup_at: '2026-10-02 12:00:00'
+            promised_at: '2026-10-05 12:00:00'
+            picked_up_at: '2026-10-02 12:00:00'
+            at_port_at: '2026-10-02 18:00:00'
+            customs_at: '2026-10-02 10:00:00'
+            out_for_delivery_at: '2026-10-02 08:00:00'
+            delivered_at: '2026-10-02 06:00:00'
+      - input: ref('stg_carriers')
+        rows:
+          - {carrier_id: 'C3', carrier_name: 'DeltaFreight'}
+      - input: ref('stg_ports')
+        rows:
+          - {port_id: 'ALX', port_name: 'Alexandria'}
+    expect:
+      rows:
+        - shipment_id: 'S000005'
+          port_dwell_hours: null
+          customs_hours: null
+          total_transit_hours: null

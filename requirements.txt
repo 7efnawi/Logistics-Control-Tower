@@ -1,0 +1,17 @@
+# Logistics Control Tower — Standard Team Dependencies
+# Standard Runtime: Python 3.11.x (recommended with Java 17 for PySpark 3.5)
+
+# --- Role 2 & 3: Spark Streaming & Batch (PySpark + Delta) ---
+pyspark==3.5.1
+delta-spark==3.2.0
+
+# --- Role 4: Synapse + dbt (DuckDB local + Synapse Azure) ---
+dbt-core==1.12.7
+dbt-duckdb==1.11.1
+dbt-synapse==1.8.5
+dbt-fabric==1.9.10
+duckdb==2.0.1
+pyodbc==5.5.0
+
+# --- Testing & Quality Assurance ---
+pytest==8.3.4
