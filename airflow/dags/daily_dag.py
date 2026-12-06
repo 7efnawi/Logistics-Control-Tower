@@ -27,20 +27,49 @@ with DAG(
     )
     load_pool = BashOperator(
         task_id="load_facts_to_dedicated_pool",
-        bash_command="echo 'TODO (person 4): COPY INTO / CTAS into Dedicated pool'",
+        env={"DUCKDB_PATH": "/opt/airflow/data/local_warehouse.duckdb"},
+        append_env=True,
+        bash_command=(
+            "set -euo pipefail; "
+            "TARGET='{{ var.value.get(\"dbt_target\", \"local\") }}'; "
+            "case \"$TARGET\" in "
+            "  local) python /opt/airflow/scripts/load_local_sample.py ;; "
+            "  synapse) "
+            "    CONFIRMED='{{ var.value.get(\"synapse_load_confirmed\", \"false\") }}'; "
+            "    if [ \"$CONFIRMED\" != \"true\" ]; then "
+            "      echo 'ERROR: Synapse load not confirmed. Run sql/synapse/02_dedicated_pool_load.sql on lct_dw and set Airflow Variable synapse_load_confirmed=true.'; "
+            "      exit 1; "
+            "    fi; "
+            "    echo 'Synapse Gold load confirmed; proceeding to dbt_run.' ;; "
+            "  *) echo \"ERROR: Invalid dbt_target '$TARGET' (expected 'local' or 'synapse').\"; exit 1 ;; "
+            "esac"
+        ),
     )
     dbt_run = BashOperator(
         task_id="dbt_run",
+        env={"DUCKDB_PATH": "/opt/airflow/data/local_warehouse.duckdb"},
+        append_env=True,
         bash_command=(
-            "echo 'TODO (person 4): dbt run --project-dir /opt/airflow/dbt "
-            "--profiles-dir /opt/airflow/dbt --target {{ var.value.get(\"dbt_target\", \"local\") }}'"
+            "set -euo pipefail; "
+            "TARGET='{{ var.value.get(\"dbt_target\", \"local\") }}'; "
+            "case \"$TARGET\" in "
+            "  local|synapse) dbt run --project-dir /opt/airflow/dbt --profiles-dir /opt/airflow/dbt --target \"$TARGET\" ;; "
+            "  *) echo \"ERROR: Invalid dbt_target '$TARGET' (expected 'local' or 'synapse').\"; exit 1 ;; "
+            "esac"
         ),
     )
     dbt_test = BashOperator(
         task_id="dbt_test",
+        env={"DUCKDB_PATH": "/opt/airflow/data/local_warehouse.duckdb"},
+        append_env=True,
         bash_command=(
-            "echo 'TODO (person 4): dbt test --project-dir /opt/airflow/dbt "
-            "--profiles-dir /opt/airflow/dbt --target {{ var.value.get(\"dbt_target\", \"local\") }}'"
+            "set -euo pipefail; "
+            "TARGET='{{ var.value.get(\"dbt_target\", \"local\") }}'; "
+            "case \"$TARGET\" in "
+            "  local) dbt test --project-dir /opt/airflow/dbt --profiles-dir /opt/airflow/dbt --target local ;; "
+            "  synapse) dbt test --project-dir /opt/airflow/dbt --profiles-dir /opt/airflow/dbt --target synapse --exclude-resource-type unit_test ;; "
+            "  *) echo \"ERROR: Invalid dbt_target '$TARGET' (expected 'local' or 'synapse').\"; exit 1 ;; "
+            "esac"
         ),
     )
 
