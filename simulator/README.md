@@ -12,11 +12,13 @@ python simulator/generate.py --mode backfill     # 3000 shipments over 90 days (
 python simulator/generate.py --mode stream       # drops small files every few seconds (Ctrl+C to stop)
 ```
 
-Useful options: `--shipments N`, `--days N` (backfill), `--out FOLDER`, `--dup-prob P`,
+Useful options: `--shipments N`, `--days N` (backfill), `--out FOLDER`, `--dup-prob P` (0 to 1),
 `--interval SECONDS` and `--speed SIM_SECONDS_PER_REAL_SECOND` (stream).
 
-By default the output goes to `<repo root>/data` (or `$TOWER_DATA_DIR` if set), the same folder
-`spark/config.py` uses, so the simulator and `spark/stream_job.py` meet without extra flags.
+By default the output goes to the **bronze folder**: `<data dir>/bronze`, where `<data dir>` is
+`$TOWER_DATA_DIR` if set, otherwise `<repo root>/data`. So `--out` points at the bronze folder itself
+(so `--out data/bronze` is the same as the default; never add another `bronze/` inside it).
+This is the layout in `docs/data_contract.md` (Seam 1).
 Delete the folder (or use another `--out`) between runs so runs do not mix.
 
 ## Output
@@ -24,11 +26,11 @@ Delete the folder (or use another `--out`) between runs so runs do not mix.
 JSON Lines (one JSON record per line, files end with `.json`):
 
 ```
-data/batch/carriers.json
-data/batch/ports.json
-data/batch/shipments.json
-data/bronze/status_events/events_000001.json     status events  (read by spark/stream_job.py)
-data/bronze/gps_pings/gps_000001.json            GPS pings
+data/bronze/batch/carriers.json
+data/bronze/batch/ports.json
+data/bronze/batch/shipments.json
+data/bronze/stream/events/events_000001.json     status events
+data/bronze/stream/gps/gps_000001.json           GPS pings
 ```
 
 Files are written under a hidden temp name and then renamed, so Spark never reads a half-written file.

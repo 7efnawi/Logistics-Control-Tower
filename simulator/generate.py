@@ -7,12 +7,13 @@ Modes:
   stream    drops small JSON files into a folder every few seconds -> Spark reads it as a stream
 
 Output (JSON Lines, one record per line, files end with .json).
-Default <out> is <repo root>/data (or $TOWER_DATA_DIR), the same folder spark/config.py uses:
+Default <out> is the bronze folder: <data dir>/bronze, where <data dir> is $TOWER_DATA_DIR or <repo root>/data.
+This is the layout in docs/data_contract.md (Seam 1):
   <out>/batch/carriers.json
   <out>/batch/ports.json
   <out>/batch/shipments.json
-  <out>/bronze/status_events/events_000001.json   status events  (spark/stream_job.py reads this)
-  <out>/bronze/gps_pings/gps_000001.json          GPS pings
+  <out>/stream/events/events_000001.json   status events
+  <out>/stream/gps/gps_000001.json         GPS pings
 
 Examples:
   python simulator/generate.py --mode sample
@@ -60,8 +61,9 @@ PING_EVERY_HOURS = 2
 DUPLICATE_PROB = 0.02      # the same status event is delivered twice (same event_id) -> tests dedupe
 
 
-# Same folder as spark/config.py (DATA), so simulator and Spark meet without extra flags
-DEFAULT_OUT = os.environ.get("TOWER_DATA_DIR", str(Path(__file__).resolve().parents[1] / "data"))
+# Bronze folder per docs/data_contract.md: <data dir>/bronze (an empty TOWER_DATA_DIR counts as unset)
+DATA_DIR = os.environ.get("TOWER_DATA_DIR") or str(Path(__file__).resolve().parents[1] / "data")
+DEFAULT_OUT = str(Path(DATA_DIR) / "bronze")
 
 
 def isoz(dt):
@@ -209,7 +211,7 @@ def write_chunks(out, kind, prefix, records, chunk=200, start_seq=1):
     records = sorted(records, key=lambda r: r["ingest_time"])
     seq = start_seq
     for i in range(0, len(records), chunk):
-        write_atomic(Path(out) / "bronze" / kind / f"{prefix}_{seq:06d}.json", records[i:i + chunk])
+        write_atomic(Path(out) / "stream" / kind / f"{prefix}_{seq:06d}.json", records[i:i + chunk])
         seq += 1
     return seq
 
@@ -224,8 +226,8 @@ def run_static(args, rng):
     events = [e for e in events if e["ingest_time"] <= isoz(now)]
     pings = [p for p in pings if p["ingest_time"] <= isoz(now)]
     write_batch(args.out, shipments)
-    write_chunks(args.out, "status_events", "events", events)
-    write_chunks(args.out, "gps_pings", "gps", pings)
+    write_chunks(args.out, "events", "events", events)
+    write_chunks(args.out, "gps", "gps", pings)
     print(f"{args.mode}: {len(shipments)} shipments, {len(events)} events, {len(pings)} pings -> {args.out}/")
 
 
@@ -248,10 +250,10 @@ def run_stream(args, rng):
         ev = [r for r in ready if "status" in r]
         gp = [r for r in ready if "ping_time" in r]
         if ev:
-            write_atomic(Path(args.out) / "bronze" / "status_events" / f"events_{ev_seq:06d}.json", ev)
+            write_atomic(Path(args.out) / "stream" / "events" / f"events_{ev_seq:06d}.json", ev)
             ev_seq += 1
         if gp:
-            write_atomic(Path(args.out) / "bronze" / "gps_pings" / f"gps_{gps_seq:06d}.json", gp)
+            write_atomic(Path(args.out) / "stream" / "gps" / f"gps_{gps_seq:06d}.json", gp)
             gps_seq += 1
         print(f"sim_time={cut}  events={len(ev)}  pings={len(gp)}  left={len(pending)}")
         time.sleep(args.interval)
@@ -263,13 +265,15 @@ def main():
     p.add_argument("--mode", choices=["sample", "backfill", "stream"], default="sample")
     p.add_argument("--shipments", type=int, default=None)
     p.add_argument("--days", type=int, default=90, help="history length for backfill")
-    p.add_argument("--out", default=DEFAULT_OUT, help="default: <repo root>/data (or $TOWER_DATA_DIR)")
+    p.add_argument("--out", default=DEFAULT_OUT, help="bronze folder, default: <data dir>/bronze")
     p.add_argument("--dup-prob", type=float, default=DUPLICATE_PROB, help="chance an event is delivered twice")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--interval", type=float, default=5, help="stream: real seconds between files")
     p.add_argument("--speed", type=float, default=600, help="stream: simulated seconds per real second")
     p.add_argument("--spread-hours", type=int, default=48, help="stream: shipments start within the last N sim hours")
     args = p.parse_args()
+    if not 0.0 <= args.dup_prob <= 1.0:
+        p.error("--dup-prob must be between 0 and 1")
     if args.shipments is None:
         args.shipments = {"sample": 20, "backfill": 3000, "stream": 100}[args.mode]
     rng = random.Random(args.seed)
