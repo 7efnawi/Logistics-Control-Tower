@@ -19,7 +19,20 @@ with DAG(
 ) as dag:
     refresh_master = BashOperator(
         task_id="refresh_master_data",
-        bash_command="echo 'TODO: reload carriers/ports/shipments (batch files)'",
+        # The simulator writes the master data under <data>/bronze/batch/.
+        # Fail fast if any of the three files is missing or empty.
+        bash_command=(
+            "set -euo pipefail; "
+            "BATCH_DIR=/opt/airflow/data/bronze/batch; "
+            "for f in carriers ports shipments; do "
+            "  if [ ! -s \"$BATCH_DIR/$f.json\" ]; then "
+            "    echo \"ERROR: missing or empty $BATCH_DIR/$f.json (run simulator/generate.py first)\"; "
+            "    exit 1; "
+            "  fi; "
+            "  echo \"$f.json OK ($(wc -l < \"$BATCH_DIR/$f.json\") rows)\"; "
+            "done; "
+            "echo 'master data present'"
+        ),
     )
     daily_facts = BashOperator(
         task_id="build_daily_facts",
