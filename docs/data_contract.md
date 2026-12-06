@@ -14,7 +14,7 @@
 | **GPS Pings** | `stream/gps/` (`gps_*.json`) | JSON Lines | `shipment_id`, `lat`, `lon`, `speed_kmh`, `ping_time`, `ingest_time` |
 
 **Alignment Notes:**
-- Valid `status` enum: `picked_up`, `at_port`, `customs`, `out_for_delivery`, `delivered`.
+- Valid `status` enum: `picked_up`, `at_port`, `customs`, `out_for_delivery`, `delivered` (at most 1 status event per transition; repeated same-status events are not emitted, so `event_time` in `silver/shipment_status` reflects entry time into the current status).
 - `simulator/generate.py` currently emits `shipment_id`, `status`, `event_time`, and `ingest_time` to `stream/events/`. `event_id` and `location` are proposed Week 2 additions; until `simulator/generate.py` emits `event_id`, Spark Streaming (Role 2) should derive a deterministic `event_id` before `.dropDuplicates(["event_id"])`.
 - If Role 1 & Role 2 adopt `bronze/status_events` as an ADLS landing path, keep `stream/events/` as the Simulator's local/canonical output path unless both roles update `simulator/generate.py` and the streaming consumer together.
 
@@ -24,14 +24,15 @@
 
 | Delta Table | ADLS Gen2 Path | Synapse Serverless View (`lct_live`) | Grain & Merge Rule |
 |---|---|---|---|
-| `silver/shipment_status` | `https://adlslogisticsdepi19.dfs.core.windows.net/silver/shipment_status/` | `dbo.vw_shipment_status_live` | 1 row per `shipment_id`; `MERGE` only when `s.event_time > t.event_time` |
+| `silver/shipment_status` | `https://adlslogisticsdepi19.dfs.core.windows.net/silver/shipment_status/` | `dbo.vw_shipment_status_live` | 1 row per `shipment_id`; `MERGE` only when `s.event_time > t.event_time`; Role 3 enriches with `ETA`, `at_risk`, and `promised_date` |
 | `silver/last_ping` | `https://adlslogisticsdepi19.dfs.core.windows.net/silver/last_ping/` | `dbo.vw_last_ping_live` | 1 row per `shipment_id`; `MERGE` only when `s.ping_time > t.ping_time` |
 | `silver/shipment_events` | `https://adlslogisticsdepi19.dfs.core.windows.net/silver/shipment_events/` | `dbo.vw_shipment_events_live` | Append/deduped event log keyed by `event_id` |
 
 **Role 5 Exception Rules (consuming Role 4 Serverless Views, never raw paths):**
-- **At risk:** `vw_shipment_status_live` where `status <> 'delivered'` and `ETA > promised_date`.
-- **Stuck Shipment:** `vw_shipment_status_live` where `status <> 'delivered'` and elapsed hours since `event_time` > `48h`.
-- **Silent GPS:** `vw_last_ping_live` joined with active shipments where elapsed hours since `ping_time` > `6h`.
+- **At risk:** `vw_shipment_status_live` where `status <> 'delivered'` and (`ETA > promised_date` or `at_risk = true`).
+- **Stuck Shipment:** `vw_shipment_status_live` where `status <> 'delivered'` and `CAST(event_time AS DATETIME2) < DATEADD(HOUR, -48, <ref_utc>)`.
+- **Silent GPS:** `vw_last_ping_live` joined with active shipments where `CAST(ping_time AS DATETIME2) < DATEADD(HOUR, -6, <ref_utc>)`.
+- **Reference Clock (`<ref_utc>`):** Use `SYSUTCDATETIME()` for live production data; when validating against replayed/sample simulator batches, compare against the replay clock (e.g., `MAX(ingest_time)` / `MAX(event_time)`).
 
 ---
 
@@ -62,6 +63,7 @@
 | 16 | `is_delivered` | `INT` | NO | `is_delivered` (`0` or `1`) |
 
 ### 3.2 Dimension Tables (`REPLICATE` in `lct_dw`)
+*(Currently commented out in `sql/synapse/02_dedicated_pool_load.sql`; Role 4 will enable `COPY INTO` once Role 3 exports these Parquet directories.)*
 - `gold/dim_carriers/*.parquet` → `raw.carriers`: `carrier_id` (`NVARCHAR(32)`, NOT NULL), `name` (`NVARCHAR(128)`, NOT NULL)
 - `gold/dim_ports/*.parquet` → `raw.ports`: `port_id` (`NVARCHAR(32)`, NOT NULL), `name` (`NVARCHAR(128)`, NOT NULL), `country` (`NVARCHAR(16)`, NULL), `lat` (`FLOAT`, NULL), `lon` (`FLOAT`, NULL)
 
