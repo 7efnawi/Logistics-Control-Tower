@@ -18,6 +18,7 @@ Examples:
   python generate.py --mode backfill --shipments 3000 --days 90
   python generate.py --mode stream --shipments 100 --interval 5 --speed 600
 """
+import hashlib
 import argparse
 import json
 import os
@@ -130,6 +131,10 @@ def build_pings(shp, timeline, rng):
         t += timedelta(hours=PING_EVERY_HOURS)
     return pings
 
+def make_event_id(shipment_id, status, event_time):
+    """ID ثابت: نفس الحدث بيطلع دايماً بنفس الـ ID، فالـ replay ما يعملش تكرار."""
+    raw = f"{shipment_id}|{status}|{event_time}"
+    return hashlib.sha1(raw.encode()).hexdigest()[:24]
 
 def build_events(shp, timeline, rng):
     events = []
@@ -138,13 +143,15 @@ def build_events(shp, timeline, rng):
             delay = timedelta(hours=rng.uniform(1, 48))       # late event
         else:
             delay = timedelta(seconds=rng.randint(1, 30))
-        events.append({
+            events.append({
+            "event_id": make_event_id(shp["shipment_id"], status, isoz(et)),
             "shipment_id": shp["shipment_id"],
             "status": status,
             "event_time": isoz(et),
             "ingest_time": isoz(et + delay),
         })
     return events
+
 
 
 def generate(n, window_start, window_end, rng):

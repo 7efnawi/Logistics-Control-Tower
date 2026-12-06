@@ -48,3 +48,11 @@ PROJECT.md
 PROJECT_LOG.md
 HANDOFF.md
 docs/plans/
+
+# Generated data and streaming state (don't commit)
+data/
+.pytest_cache/
+__pycache__/
+*.pyc
+.venv/
+venv/
