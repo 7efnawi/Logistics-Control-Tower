@@ -213,3 +213,127 @@ def test_delta_merge_preserves_existing_streaming_status_and_event_time(spark, t
     assert row["ETA"] is not None
     assert row["promised_date"] is not None
     assert row["at_risk"] is True
+
+
+def test_delta_merge_enables_automerge_even_when_disabled_on_caller_session(spark, tmp_path: Path):
+    shipments = [
+        {
+            "shipment_id": "S000025",
+            "origin_port_id": "ALX",
+            "origin": "Alexandria",
+            "origin_lat": 31.20,
+            "origin_lon": 29.92,
+            "destination": "Cairo",
+            "dest_lat": 30.04,
+            "dest_lon": 31.24,
+            "carrier_id": "C1",
+            "lane": "Alexandria-Cairo",
+            "pickup_time": "2026-12-01T08:00:00Z",
+            "promised_date": "2026-12-01T12:00:00Z",
+        }
+    ]
+    _write_jsonl(tmp_path / "bronze" / "batch" / "shipments.json", shipments)
+    spark.createDataFrame(
+        [("S000025", "at_port", "2026-12-01T09:00:00Z", "2026-12-01T09:00:05Z")],
+        ["shipment_id", "status", "event_time", "ingest_time"],
+    ).withColumn("event_time", F.to_timestamp("event_time")).withColumn("ingest_time", F.to_timestamp("ingest_time")).write.format("delta").mode("overwrite").save(to_spark_uri(tmp_path / "silver" / "shipment_status"))
+
+    spark.conf.set("spark.databricks.delta.schema.autoMerge.enabled", "false")
+    rows = run_eta_job(data_dir=tmp_path, spark=spark)
+    assert len(rows) == 1
+    assert rows[0]["shipment_id"] == "S000025"
+    assert rows[0]["ETA"] is not None
+
+
+def test_batch_mode_updates_delivered_status_and_inserts_new_shipments(spark, tmp_path: Path):
+    shipments = [
+        {
+            "shipment_id": "S000030",
+            "origin_port_id": "ALX",
+            "origin": "Alexandria",
+            "origin_lat": 31.20,
+            "origin_lon": 29.92,
+            "destination": "Cairo",
+            "dest_lat": 30.04,
+            "dest_lon": 31.24,
+            "carrier_id": "C4",
+            "lane": "Alexandria-Cairo",
+            "pickup_time": "2026-12-01T08:00:00Z",
+            "promised_date": "2026-12-01T10:00:00Z",
+        }
+    ]
+    events = [
+        {"shipment_id": "S000030", "status": "picked_up", "event_time": "2026-12-01T08:00:00Z", "ingest_time": "2026-12-01T08:00:05Z"},
+    ]
+    _write_jsonl(tmp_path / "bronze" / "batch" / "shipments.json", shipments)
+    _write_jsonl(tmp_path / "bronze" / "stream" / "events" / "events_000001.json", events)
+
+    first_rows = {r["shipment_id"]: r for r in run_eta_job(data_dir=tmp_path, spark=spark, status_mode="batch")}
+    assert first_rows["S000030"]["status"] == "picked_up"
+    assert first_rows["S000030"]["at_risk"] is True
+
+    # Simulate later delivery event + brand new shipment arriving in Bronze
+    shipments.append(
+        {
+            "shipment_id": "S000031",
+            "origin_port_id": "PSD",
+            "origin": "Port Said",
+            "origin_lat": 31.26,
+            "origin_lon": 32.30,
+            "destination": "Asyut",
+            "dest_lat": 27.18,
+            "dest_lon": 31.18,
+            "carrier_id": "C1",
+            "lane": "Port Said-Asyut",
+            "pickup_time": "2026-12-01T11:00:00Z",
+            "promised_date": "2026-12-01T13:00:00Z",
+        }
+    )
+    events.extend(
+        [
+            {"shipment_id": "S000030", "status": "delivered", "event_time": "2026-12-01T11:00:00Z", "ingest_time": "2026-12-01T11:00:05Z"},
+            {"shipment_id": "S000031", "status": "picked_up", "event_time": "2026-12-01T11:00:00Z", "ingest_time": "2026-12-01T11:00:05Z"},
+        ]
+    )
+    _write_jsonl(tmp_path / "bronze" / "batch" / "shipments.json", shipments)
+    _write_jsonl(tmp_path / "bronze" / "stream" / "events" / "events_000002.json", events[1:])
+
+    second_rows = {r["shipment_id"]: r for r in run_eta_job(data_dir=tmp_path, spark=spark, status_mode="batch")}
+    assert set(second_rows.keys()) == {"S000030", "S000031"}
+    assert second_rows["S000030"]["status"] == "delivered"
+    assert second_rows["S000030"]["at_risk"] is False
+    assert second_rows["S000030"]["ETA"] is None
+    assert second_rows["S000031"]["status"] == "picked_up"
+    assert second_rows["S000031"]["at_risk"] is True
+
+
+def test_run_eta_job_without_spark_returns_materialized_rows(spark, tmp_path: Path):
+    # Stop active fixture session first so run_eta_job exercises creating & stopping its own session.
+    spark.stop()
+    shipments = [
+        {
+            "shipment_id": "S000040",
+            "origin_port_id": "ALX",
+            "origin": "Alexandria",
+            "origin_lat": 31.20,
+            "origin_lon": 29.92,
+            "destination": "Cairo",
+            "dest_lat": 30.04,
+            "dest_lon": 31.24,
+            "carrier_id": "C1",
+            "lane": "Alexandria-Cairo",
+            "pickup_time": "2026-12-01T08:00:00Z",
+            "promised_date": "2026-12-02T08:00:00Z",
+        }
+    ]
+    events = [
+        {"shipment_id": "S000040", "status": "picked_up", "event_time": "2026-12-01T08:00:00Z", "ingest_time": "2026-12-01T08:00:05Z"},
+    ]
+    _write_jsonl(tmp_path / "bronze" / "batch" / "shipments.json", shipments)
+    _write_jsonl(tmp_path / "bronze" / "stream" / "events" / "events_000001.json", events)
+
+    rows = run_eta_job(data_dir=tmp_path)
+    assert isinstance(rows, list)
+    assert len(rows) == 1
+    assert rows[0]["shipment_id"] == "S000040"
+    assert rows[0]["ETA"] is not None

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 from pathlib import Path
+from typing import Any, Literal
 
 from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, SparkSession, Window
@@ -53,24 +54,40 @@ def _read_events(spark: SparkSession, paths: BatchPaths) -> DataFrame | None:
     )
 
 
-def _read_status(spark: SparkSession, paths: BatchPaths, events_df: DataFrame | None) -> DataFrame:
+def _read_status(
+    spark: SparkSession,
+    paths: BatchPaths,
+    events_df: DataFrame | None,
+    status_mode: Literal["streaming", "batch"] = "streaming",
+) -> DataFrame:
+    if status_mode not in ("streaming", "batch"):
+        raise ValueError(f"Invalid status_mode {status_mode!r}; expected 'streaming' or 'batch'.")
     status_uri = to_spark_uri(paths.silver_shipment_status)
-    if DeltaTable.isDeltaTable(spark, status_uri):
+    has_delta_status = DeltaTable.isDeltaTable(spark, status_uri)
+
+    if status_mode == "streaming" and has_delta_status:
         return (
             spark.read.format("delta")
             .load(status_uri)
             .withColumn("event_time", F.to_timestamp("event_time"))
             .withColumn("ingest_time", F.to_timestamp("ingest_time"))
         )
-    if events_df is None:
-        raise FileNotFoundError(
-            f"Neither {paths.silver_shipment_status} Delta nor {paths.bronze_events_dir} JSON found."
+    if events_df is not None:
+        win = Window.partitionBy("shipment_id").orderBy(F.col("event_time").desc(), F.col("ingest_time").desc())
+        return (
+            events_df.withColumn("_rn", F.row_number().over(win))
+            .filter(F.col("_rn") == 1)
+            .select("shipment_id", "status", "event_time", "ingest_time")
         )
-    win = Window.partitionBy("shipment_id").orderBy(F.col("event_time").desc(), F.col("ingest_time").desc())
-    return (
-        events_df.withColumn("_rn", F.row_number().over(win))
-        .filter(F.col("_rn") == 1)
-        .select("shipment_id", "status", "event_time", "ingest_time")
+    if has_delta_status:
+        return (
+            spark.read.format("delta")
+            .load(status_uri)
+            .withColumn("event_time", F.to_timestamp("event_time"))
+            .withColumn("ingest_time", F.to_timestamp("ingest_time"))
+        )
+    raise FileNotFoundError(
+        f"Neither {paths.silver_shipment_status} Delta nor {paths.bronze_events_dir} JSON found."
     )
 
 
@@ -326,22 +343,31 @@ def enrich_shipment_status(
     )
 
 
-def upsert_shipment_status(spark: SparkSession, enriched_df: DataFrame, target_path: Path | str) -> None:
+def upsert_shipment_status(
+    spark: SparkSession,
+    enriched_df: DataFrame,
+    target_path: Path | str,
+    sync_status: bool = False,
+) -> None:
     """Merge ETA/at_risk/promised_date into silver/shipment_status Delta (or create if absent)."""
+    spark.conf.set("spark.databricks.delta.schema.autoMerge.enabled", "true")
     target_uri = to_spark_uri(target_path)
     if DeltaTable.isDeltaTable(spark, target_uri):
+        update_cols: dict[str, str] = {
+            "ETA": "s.ETA",
+            "at_risk": "s.at_risk",
+            "promised_date": "s.promised_date",
+            "avg_speed_kmh": "s.avg_speed_kmh",
+        }
+        if sync_status:
+            update_cols["status"] = "CASE WHEN t.event_time IS NULL OR s.event_time >= t.event_time THEN s.status ELSE t.status END"
+            update_cols["event_time"] = "CASE WHEN t.event_time IS NULL OR s.event_time >= t.event_time THEN s.event_time ELSE t.event_time END"
+            update_cols["ingest_time"] = "CASE WHEN t.event_time IS NULL OR s.event_time >= t.event_time THEN s.ingest_time ELSE t.ingest_time END"
         (
             DeltaTable.forPath(spark, target_uri)
             .alias("t")
             .merge(enriched_df.alias("s"), "t.shipment_id = s.shipment_id")
-            .whenMatchedUpdate(
-                set={
-                    "ETA": "s.ETA",
-                    "at_risk": "s.at_risk",
-                    "promised_date": "s.promised_date",
-                    "avg_speed_kmh": "s.avg_speed_kmh",
-                }
-            )
+            .whenMatchedUpdate(set=update_cols)
             .whenNotMatchedInsertAll()
             .execute()
         )
@@ -358,10 +384,11 @@ def _execute_eta_pipeline(
     spark: SparkSession,
     paths: BatchPaths,
     as_of_time: str | datetime | None = None,
+    status_mode: Literal["streaming", "batch"] = "streaming",
 ) -> tuple[DataFrame, SpeedLookup]:
     shipments_df = _read_shipments(spark, paths)
     events_df = _read_events(spark, paths)
-    status_df = _read_status(spark, paths, events_df)
+    status_df = _read_status(spark, paths, events_df, status_mode=status_mode)
     gps_df = _read_gps_all(spark, paths)
     last_ping_df = _read_last_ping(spark, paths, gps_df)
 
@@ -379,7 +406,12 @@ def _execute_eta_pipeline(
         speed_lookup=speed_lookup,
         as_of_time=as_of_time,
     )
-    upsert_shipment_status(spark, enriched_df, paths.silver_shipment_status)
+    upsert_shipment_status(
+        spark,
+        enriched_df,
+        paths.silver_shipment_status,
+        sync_status=(status_mode == "batch"),
+    )
     out_df = spark.read.format("delta").load(to_spark_uri(paths.silver_shipment_status))
     return out_df, speed_lookup
 
@@ -388,14 +420,15 @@ def run_eta_job(
     data_dir: str | Path | None = None,
     as_of_time: str | datetime | None = None,
     spark: SparkSession | None = None,
-) -> DataFrame:
-    """Execute end-to-end ETA and at_risk enrichment and write silver/shipment_status Delta."""
+    status_mode: Literal["streaming", "batch"] = "streaming",
+) -> list[dict[str, Any]]:
+    """Execute end-to-end ETA enrichment, write silver/shipment_status Delta, and return materialized rows."""
     paths = build_batch_paths(data_dir=data_dir)
     owns_spark = spark is None
     session = spark or get_batch_spark("lct-eta-job")
     try:
-        out_df, _ = _execute_eta_pipeline(session, paths, as_of_time=as_of_time)
-        return out_df
+        out_df, _ = _execute_eta_pipeline(session, paths, as_of_time=as_of_time, status_mode=status_mode)
+        return [row.asDict() for row in out_df.orderBy("shipment_id").collect()]
     finally:
         if owns_spark:
             session.stop()
@@ -405,12 +438,23 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Role 3 Spark Batch ETA & at_risk enrichment job")
     parser.add_argument("--data-dir", default=None, help="Override Lakehouse data directory (default TOWER_DATA_DIR or ./data)")
     parser.add_argument("--as-of-time", default=None, help="Optional UTC ISO timestamp override for deterministic replay")
+    parser.add_argument(
+        "--status-mode",
+        choices=["streaming", "batch"],
+        default="streaming",
+        help="streaming: preserve Role 2 status/event_time; batch: sync newest Bronze status/event_time",
+    )
     args = parser.parse_args()
 
     paths = build_batch_paths(data_dir=args.data_dir)
     spark = get_batch_spark("lct-eta-job")
     try:
-        out_df, speed_lookup = _execute_eta_pipeline(spark, paths, as_of_time=args.as_of_time)
+        out_df, speed_lookup = _execute_eta_pipeline(
+            spark,
+            paths,
+            as_of_time=args.as_of_time,
+            status_mode=args.status_mode,
+        )
         total = out_df.count()
         at_risk_count = out_df.filter(F.col("at_risk") == True).count()  # noqa: E712
         delivered_count = out_df.filter(F.col("status") == "delivered").count()
