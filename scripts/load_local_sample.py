@@ -10,18 +10,20 @@ This lets Role 4 develop and test all dbt staging, intermediate, and mart models
 locally while waiting for Role 3's Spark Batch job (`gold/daily_shipment_facts`).
 
 Usage:
-    .\.venv\Scripts\python.exe simulator/generate.py --mode backfill --days 100 --shipments 600 --out data/bronze
+    .\.venv\Scripts\python.exe simulator/generate.py --mode backfill --days 100 --shipments 600
     .\.venv\Scripts\python.exe scripts/load_local_sample.py
 """
 import json
+import os
 from pathlib import Path
 
 import duckdb
 
 ROOT = Path(__file__).resolve().parents[1]
-BRONZE_DIR = ROOT / "data" / "bronze"
-GOLD_PARQUET = ROOT / "data" / "gold" / "daily_shipment_facts" / "daily_shipment_facts.parquet"
-DUCKDB_PATH = ROOT / "data" / "local_warehouse.duckdb"
+DATA_DIR = Path(os.environ.get("TOWER_DATA_DIR") or (ROOT / "data"))
+BRONZE_DIR = DATA_DIR / "bronze"
+GOLD_PARQUET = DATA_DIR / "gold" / "daily_shipment_facts" / "daily_shipment_facts.parquet"
+DUCKDB_PATH = Path(os.environ.get("DUCKDB_PATH") or (DATA_DIR / "local_warehouse.duckdb"))
 
 
 def load_jsonl(path: Path) -> list[dict]:
