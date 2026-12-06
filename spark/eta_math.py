@@ -11,21 +11,23 @@ from typing import Any
 from spark.batch_config import DEFAULT_SPEED_KMH, EARTH_RADIUS_KM
 
 
-def _validate_coord(value: float | None, name: str) -> float:
+def _validate_coord(value: float | None, name: str, min_val: float, max_val: float) -> float:
     if value is None or isinstance(value, bool):
         raise ValueError(f"Coordinate '{name}' cannot be null.")
     num = float(value)
     if not math.isfinite(num):
         raise ValueError(f"Coordinate '{name}' must be finite, got {value!r}.")
+    if num < min_val or num > max_val:
+        raise ValueError(f"Coordinate '{name}' must be in [{min_val}, {max_val}], got {num}.")
     return num
 
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """Compute great-circle distance in kilometers with floating-point clamping."""
-    phi1 = math.radians(_validate_coord(lat1, "lat1"))
-    lam1 = math.radians(_validate_coord(lon1, "lon1"))
-    phi2 = math.radians(_validate_coord(lat2, "lat2"))
-    lam2 = math.radians(_validate_coord(lon2, "lon2"))
+    phi1 = math.radians(_validate_coord(lat1, "lat1", -90.0, 90.0))
+    lam1 = math.radians(_validate_coord(lon1, "lon1", -180.0, 180.0))
+    phi2 = math.radians(_validate_coord(lat2, "lat2", -90.0, 90.0))
+    lam2 = math.radians(_validate_coord(lon2, "lon2", -180.0, 180.0))
 
     dphi = phi2 - phi1
     dlam = lam2 - lam1
@@ -86,9 +88,8 @@ class SpeedLookup:
 
 
 def _extract_trip_speed(trip: Mapping[str, Any]) -> float | None:
-    direct = _positive_finite(trip.get("speed_kmh"))
-    if direct is not None:
-        return direct
+    if trip.get("speed_kmh") is not None:
+        return _positive_finite(trip.get("speed_kmh"))
     distance = _positive_finite(trip.get("distance_km"))
     transit_hours = _positive_finite(trip.get("transit_hours"))
     if distance is not None and transit_hours is not None:
@@ -146,9 +147,9 @@ def compute_eta(
     try:
         remaining_km = haversine_km(current_lat, current_lon, dest_lat, dest_lon)  # type: ignore[arg-type]
         base_dt = parse_utc_timestamp(ref_time)
-    except (TypeError, ValueError):
+        return base_dt + timedelta(hours=remaining_km / valid_speed)
+    except (TypeError, ValueError, OverflowError):
         return None
-    return base_dt + timedelta(hours=remaining_km / valid_speed)
 
 
 def is_at_risk(
@@ -161,4 +162,7 @@ def is_at_risk(
         return False
     if eta is None or promised_date is None:
         return False
-    return parse_utc_timestamp(eta) > parse_utc_timestamp(promised_date)
+    try:
+        return parse_utc_timestamp(eta) > parse_utc_timestamp(promised_date)
+    except (TypeError, ValueError):
+        return False

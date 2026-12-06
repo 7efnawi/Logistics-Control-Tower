@@ -5,6 +5,10 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pyspark.sql import SparkSession
 
 EARTH_RADIUS_KM: float = 6371.0
 DEFAULT_SPEED_KMH: float = 50.0
@@ -40,7 +44,7 @@ def build_batch_paths(
     if data_dir is not None:
         resolved_data = Path(data_dir)
     else:
-        resolved_data = Path(os.environ.get("TOWER_DATA_DIR", resolved_root / "data"))
+        resolved_data = Path(os.environ.get("TOWER_DATA_DIR") or (resolved_root / "data"))
 
     bronze = resolved_data / "bronze"
     silver = resolved_data / "silver"
@@ -103,3 +107,33 @@ def configure_windows_spark_env(python_executable: str | None = None) -> dict[st
         "HADOOP_HOME": os.environ.get("HADOOP_HOME", ""),
         "SPARK_JAVA_LOCALE_OPTS": SPARK_JAVA_LOCALE_OPTS,
     }
+
+
+def to_spark_uri(path: Path | str) -> str:
+    """Convert a local path to a Spark-safe POSIX path while leaving remote URIs intact."""
+    text = str(path)
+    if "://" in text or text.startswith("file:/"):
+        return text
+    return Path(path).resolve().as_posix()
+
+
+def get_batch_spark(app_name: str = "tower-batch", shuffle_partitions: int = 4) -> "SparkSession":
+    """Create a Delta-enabled SparkSession with UTC timezone and ASCII JVM locale."""
+    from delta import configure_spark_with_delta_pip
+    from pyspark.sql import SparkSession
+
+    env = configure_windows_spark_env()
+    locale_opts = env["SPARK_JAVA_LOCALE_OPTS"]
+    builder = (
+        SparkSession.builder.appName(app_name)
+        .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
+        .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
+        .config("spark.databricks.delta.schema.autoMerge.enabled", "true")
+        .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.sql.shuffle.partitions", str(shuffle_partitions))
+        .config("spark.driver.extraJavaOptions", locale_opts)
+        .config("spark.executor.extraJavaOptions", locale_opts)
+    )
+    spark = configure_spark_with_delta_pip(builder).getOrCreate()
+    spark.sparkContext.setLogLevel("WARN")
+    return spark
