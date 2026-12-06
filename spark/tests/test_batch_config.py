@@ -55,5 +55,7 @@ def test_build_batch_paths_ignores_empty_tower_data_dir(monkeypatch):
 def test_to_spark_uri_preserves_abfss_and_converts_local(tmp_path: Path):
     abfss = "abfss://silver@adlslogisticsdepi19.dfs.core.windows.net/shipment_status"
     assert to_spark_uri(abfss) == abfss
-    local_uri = to_spark_uri(tmp_path / "delta_tbl")
-    assert local_uri.startswith("file:/")
+    local_uri = to_spark_uri(tmp_path / "dir with spaces" / "delta_tbl")
+    assert "\\" not in local_uri
+    assert "%20" not in local_uri
+    assert local_uri.endswith("dir with spaces/delta_tbl")

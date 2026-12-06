@@ -110,11 +110,11 @@ def configure_windows_spark_env(python_executable: str | None = None) -> dict[st
 
 
 def to_spark_uri(path: Path | str) -> str:
-    """Convert a local filesystem path to a file:/ URI while leaving remote/cloud URIs intact."""
+    """Convert a local path to a Spark-safe POSIX path while leaving remote URIs intact."""
     text = str(path)
     if "://" in text or text.startswith("file:/"):
         return text
-    return Path(path).resolve().as_uri()
+    return Path(path).resolve().as_posix()
 
 
 def get_batch_spark(app_name: str = "tower-batch", shuffle_partitions: int = 4) -> "SparkSession":
