@@ -1,32 +1,34 @@
 # Simulator
 
 Generates synthetic logistics data: shipments, status events and GPS pings, with deliberate chaos
-(late events, stuck shipments, silent GPS). Needs only Python 3.9+ (no extra packages).
+(late events, duplicate events, stuck shipments, silent GPS). Needs only Python 3.9+ (no extra packages).
 The seed is fixed (`--seed 42`), so everyone gets identical data.
 
-## Run
+## Run (from the repo root)
 
 ```
-python generate.py --mode sample                  # 20 shipments, for quick tests
-python generate.py --mode backfill                # 3000 shipments over 90 days (history for scorecards)
-python generate.py --mode stream                  # drops small files every few seconds (Ctrl+C to stop)
+python simulator/generate.py --mode sample       # 20 shipments, for quick tests
+python simulator/generate.py --mode backfill     # 3000 shipments over 90 days (history for scorecards)
+python simulator/generate.py --mode stream       # drops small files every few seconds (Ctrl+C to stop)
 ```
 
-Useful options: `--shipments N`, `--days N` (backfill), `--out FOLDER`,
+Useful options: `--shipments N`, `--days N` (backfill), `--out FOLDER`, `--dup-prob P`,
 `--interval SECONDS` and `--speed SIM_SECONDS_PER_REAL_SECOND` (stream).
 
-Tip: use a different `--out` per mode (or delete the folder first) so runs do not mix.
+By default the output goes to `<repo root>/data` (or `$TOWER_DATA_DIR` if set), the same folder
+`spark/config.py` uses, so the simulator and `spark/stream_job.py` meet without extra flags.
+Delete the folder (or use another `--out`) between runs so runs do not mix.
 
 ## Output
 
 JSON Lines (one JSON record per line, files end with `.json`):
 
 ```
-<out>/batch/carriers.json
-<out>/batch/ports.json
-<out>/batch/shipments.json
-<out>/stream/events/events_000001.json     status events
-<out>/stream/gps/gps_000001.json           GPS pings
+data/batch/carriers.json
+data/batch/ports.json
+data/batch/shipments.json
+data/bronze/status_events/events_000001.json     status events  (read by spark/stream_job.py)
+data/bronze/gps_pings/gps_000001.json            GPS pings
 ```
 
 Files are written under a hidden temp name and then renamed, so Spark never reads a half-written file.
@@ -38,15 +40,19 @@ Files are written under a hidden temp name and then renamed, so Spark never read
 | carriers | carrier_id, name |
 | ports | port_id, name, country, lat, lon |
 | shipments | shipment_id, origin_port_id, origin, origin_lat, origin_lon, destination, dest_lat, dest_lon, carrier_id, lane, pickup_time, promised_date |
-| events | shipment_id, status, event_time, ingest_time |
-| gps | shipment_id, lat, lon, speed_kmh, ping_time, ingest_time |
+| status events | **event_id**, shipment_id, status, event_time, **location**, ingest_time |
+| gps pings | shipment_id, lat, lon, speed_kmh, ping_time, ingest_time |
 
-Status order: `picked_up -> at_port -> customs -> out_for_delivery -> delivered`.
-All timestamps are UTC ISO strings (`2026-11-27T10:00:00Z`).
+- `event_id = shipment_id:status`, e.g. `S000001:at_port`. Unique and stable: a re-delivered event keeps the same id.
+- `location`: the origin port name for `picked_up`, `at_port`, `customs`; the destination city for `out_for_delivery`, `delivered`.
+- Status order: `picked_up -> at_port -> customs -> out_for_delivery -> delivered`.
+- All timestamps are UTC ISO strings (`2026-11-27T10:00:00Z`).
+- `ingest_time` is extra information for debugging; the Spark job ignores it.
 
 ## Chaos built in
 
 - ~5% of status events arrive late (`ingest_time` is 1-48h after `event_time`), so they can come after a newer status.
+- ~2% of status events are delivered twice with the same `event_id` (tests deduplication).
 - ~8% of shipments are stuck more than 48h in one status.
 - ~6% of shipments have a GPS gap of 7-12h (silent).
 - Carriers differ in speed and delay (SlowWave is the slowest), so scorecards show real differences.
