@@ -20,19 +20,33 @@ class BatchPaths:
     """Immutable Lakehouse paths shared by Spark Batch jobs and tests."""
 
     root: Path
-    data_dir: Path
-    bronze_dir: Path
-    bronze_batch_dir: Path
-    bronze_events_dir: Path
-    bronze_gps_dir: Path
-    silver_dir: Path
-    silver_shipment_events: Path
-    silver_shipment_status: Path
-    silver_last_ping: Path
-    gold_dir: Path
-    gold_daily_shipment_facts: Path
-    gold_dim_carriers: Path
-    gold_dim_ports: Path
+    data_dir: Path | str
+    bronze_dir: Path | str
+    bronze_batch_dir: Path | str
+    bronze_events_dir: Path | str
+    bronze_gps_dir: Path | str
+    silver_dir: Path | str
+    silver_shipment_events: Path | str
+    silver_shipment_status: Path | str
+    silver_last_ping: Path | str
+    gold_dir: Path | str
+    gold_daily_shipment_facts: Path | str
+    gold_dim_carriers: Path | str
+    gold_dim_ports: Path | str
+
+
+def is_remote_uri(path: Path | str) -> bool:
+    """Return True if path is a scheme-prefixed URI (e.g. abfss://, wasbs://, file:/)."""
+    text = str(path)
+    return "://" in text or text.startswith("file:/")
+
+
+def join_lakehouse_path(base: Path | str, *parts: str) -> Path | str:
+    """Join path segments using '/' for remote URIs and pathlib.Path for local paths."""
+    if isinstance(base, str) and is_remote_uri(base):
+        cleaned = [p.strip("/") for p in parts if p and p.strip("/")]
+        return "/".join([base.rstrip("/"), *cleaned])
+    return Path(base).joinpath(*parts)
 
 
 def build_batch_paths(
@@ -41,30 +55,33 @@ def build_batch_paths(
 ) -> BatchPaths:
     """Resolve Bronze, Silver, and Gold paths from override, TOWER_DATA_DIR, or repo root."""
     resolved_root = Path(root) if root is not None else Path(__file__).resolve().parents[1]
-    if data_dir is not None:
-        resolved_data = Path(data_dir)
+    raw_data: Path | str = (
+        data_dir if data_dir is not None else (os.environ.get("TOWER_DATA_DIR") or (resolved_root / "data"))
+    )
+    if isinstance(raw_data, str) and is_remote_uri(raw_data):
+        resolved_data: Path | str = raw_data.rstrip("/")
     else:
-        resolved_data = Path(os.environ.get("TOWER_DATA_DIR") or (resolved_root / "data"))
+        resolved_data = Path(raw_data)
 
-    bronze = resolved_data / "bronze"
-    silver = resolved_data / "silver"
-    gold = resolved_data / "gold"
+    bronze = join_lakehouse_path(resolved_data, "bronze")
+    silver = join_lakehouse_path(resolved_data, "silver")
+    gold = join_lakehouse_path(resolved_data, "gold")
 
     return BatchPaths(
         root=resolved_root,
         data_dir=resolved_data,
         bronze_dir=bronze,
-        bronze_batch_dir=bronze / "batch",
-        bronze_events_dir=bronze / "stream" / "events",
-        bronze_gps_dir=bronze / "stream" / "gps",
+        bronze_batch_dir=join_lakehouse_path(bronze, "batch"),
+        bronze_events_dir=join_lakehouse_path(bronze, "stream", "events"),
+        bronze_gps_dir=join_lakehouse_path(bronze, "stream", "gps"),
         silver_dir=silver,
-        silver_shipment_events=silver / "shipment_events",
-        silver_shipment_status=silver / "shipment_status",
-        silver_last_ping=silver / "last_ping",
+        silver_shipment_events=join_lakehouse_path(silver, "shipment_events"),
+        silver_shipment_status=join_lakehouse_path(silver, "shipment_status"),
+        silver_last_ping=join_lakehouse_path(silver, "last_ping"),
         gold_dir=gold,
-        gold_daily_shipment_facts=gold / "daily_shipment_facts",
-        gold_dim_carriers=gold / "dim_carriers",
-        gold_dim_ports=gold / "dim_ports",
+        gold_daily_shipment_facts=join_lakehouse_path(gold, "daily_shipment_facts"),
+        gold_dim_carriers=join_lakehouse_path(gold, "dim_carriers"),
+        gold_dim_ports=join_lakehouse_path(gold, "dim_ports"),
     )
 
 
@@ -112,13 +129,48 @@ def configure_windows_spark_env(python_executable: str | None = None) -> dict[st
 def to_spark_uri(path: Path | str) -> str:
     """Convert a local path to a Spark-safe POSIX path while leaving remote URIs intact."""
     text = str(path)
-    if "://" in text or text.startswith("file:/"):
+    if is_remote_uri(text):
         return text
     return Path(path).resolve().as_posix()
 
 
+def spark_path_exists(spark: "SparkSession | None", path: Path | str) -> bool:
+    """Check existence for local paths and Hadoop/ADLS URIs (e.g. abfss://)."""
+    text = str(path)
+    if is_remote_uri(text):
+        if spark is None:
+            raise ValueError(f"SparkSession is required to check remote URI: {text}")
+        jvm = spark._jvm
+        hconf = spark._jsc.hadoopConfiguration()
+        hpath = jvm.org.apache.hadoop.fs.Path(text)
+        return bool(hpath.getFileSystem(hconf).exists(hpath))
+    return Path(path).exists()
+
+
+def spark_has_json_files(spark: "SparkSession | None", directory: Path | str) -> bool:
+    """Return True if a local or Hadoop/ADLS directory contains at least one .json file."""
+    if is_remote_uri(directory):
+        if not spark_path_exists(spark, directory):
+            return False
+        assert spark is not None
+        hconf = spark._jsc.hadoopConfiguration()
+        hpath = spark._jvm.org.apache.hadoop.fs.Path(str(directory))
+        statuses = hpath.getFileSystem(hconf).listStatus(hpath)
+        return any(str(st.getPath().getName()).endswith(".json") for st in statuses)
+    local_dir = Path(directory)
+    return local_dir.exists() and any(local_dir.glob("*.json"))
+
+
+def has_active_spark() -> bool:
+    """Return True if a SparkSession or SparkContext is already active in this process."""
+    from pyspark import SparkContext
+    from pyspark.sql import SparkSession
+
+    return SparkSession.getActiveSession() is not None or SparkContext._active_spark_context is not None
+
+
 def get_batch_spark(app_name: str = "tower-batch", shuffle_partitions: int = 4) -> "SparkSession":
-    """Create a Delta-enabled SparkSession with UTC timezone and ASCII JVM locale."""
+    """Create a Delta-enabled SparkSession with UTC timezone, TIMESTAMP_MICROS Parquet, and ASCII JVM locale."""
     from delta import configure_spark_with_delta_pip
     from pyspark.sql import SparkSession
 
@@ -130,6 +182,7 @@ def get_batch_spark(app_name: str = "tower-batch", shuffle_partitions: int = 4) 
         .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
         .config("spark.databricks.delta.schema.autoMerge.enabled", "true")
         .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.sql.parquet.outputTimestampType", "TIMESTAMP_MICROS")
         .config("spark.sql.shuffle.partitions", str(shuffle_partitions))
         .config("spark.driver.extraJavaOptions", locale_opts)
         .config("spark.executor.extraJavaOptions", locale_opts)
