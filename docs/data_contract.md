@@ -10,13 +10,13 @@
 
 | Stream | ADLS / Local Path | Format | Required Fields |
 |---|---|---|---|
-| **Status Events** | `stream/events/` (`events_*.json`) | JSON Lines | **Currently emitted by `simulator/generate.py`:** `shipment_id`, `status`, `event_time`, `ingest_time`<br>**Proposed Week 2 additions:** `event_id` (or deterministic hash of `shipment_id + status + event_time`), `location` |
-| **GPS Pings** | `stream/gps/` (`gps_*.json`) | JSON Lines | `shipment_id`, `lat`, `lon`, `speed_kmh`, `ping_time`, `ingest_time` |
+| **Status Events** | `bronze/stream/events/` (`events_*.json`) | JSON Lines | **Currently emitted by `simulator/generate.py`:** `shipment_id`, `status`, `event_time`, `ingest_time`<br>**Proposed Week 2 additions:** `event_id` (or deterministic hash of `shipment_id + status + event_time`), `location` |
+| **GPS Pings** | `bronze/stream/gps/` (`gps_*.json`) | JSON Lines | `shipment_id`, `lat`, `lon`, `speed_kmh`, `ping_time`, `ingest_time` |
 
 **Alignment Notes:**
 - Valid `status` enum: `picked_up`, `at_port`, `customs`, `out_for_delivery`, `delivered` (at most 1 status event per transition; repeated same-status events are not emitted, so `event_time` in `silver/shipment_status` reflects entry time into the current status).
-- `simulator/generate.py` currently emits `shipment_id`, `status`, `event_time`, and `ingest_time` to `stream/events/`. `event_id` and `location` are proposed Week 2 additions; until `simulator/generate.py` emits `event_id`, Spark Streaming (Role 2) should derive a deterministic `event_id` before `.dropDuplicates(["event_id"])`.
-- If Role 1 & Role 2 adopt `bronze/status_events` as an ADLS landing path, keep `stream/events/` as the Simulator's local/canonical output path unless both roles update `simulator/generate.py` and the streaming consumer together.
+- `simulator/generate.py` currently emits `shipment_id`, `status`, `event_time`, and `ingest_time` to `bronze/stream/events/`. `event_id` and `location` are proposed Week 2 additions; until `simulator/generate.py` emits `event_id`, Spark Streaming (Role 2) should derive a deterministic `event_id` before `.dropDuplicates(["event_id"])`.
+- If Role 1 & Role 2 adopt `bronze/status_events` as an ADLS landing path, keep `bronze/stream/events/` as the Simulator's local/canonical output path unless both roles update `simulator/generate.py` and the streaming consumer together.
 
 ---
 

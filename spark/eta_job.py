@@ -11,6 +11,7 @@ from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
+from spark import config
 from spark.batch_config import (
     DEFAULT_SPEED_KMH,
     EARTH_RADIUS_KM,
@@ -24,6 +25,9 @@ from spark.batch_config import (
     to_spark_uri,
 )
 from spark.eta_math import SpeedLookup, estimate_carrier_lane_speeds, haversine_km, parse_utc_timestamp
+
+# Canonical 11-column silver/shipment_status schema shared with stream_job.
+STATUS_SCHEMA = config.STATUS_SCHEMA
 
 
 def _read_shipments(spark: SparkSession, paths: BatchPaths) -> DataFrame:
@@ -263,7 +267,26 @@ def enrich_shipment_status(
         "promised_date",
     )
 
-    joined = status_df.select("shipment_id", "status", "event_time", "ingest_time").join(
+    # location / last_event_id are Role-2-owned columns. They exist on a Delta
+    # table created by stream_job, but may be absent when status is derived
+    # from raw events (no location/last_event_id in EVENT_SCHEMA). Add NULL
+    # placeholders so the rest of the pipeline always sees the canonical columns.
+    status_cols = [
+        "shipment_id",
+        "status",
+        "event_time",
+        "ingest_time",
+    ]
+    if "location" in status_df.columns:
+        status_cols.append("location")
+    else:
+        status_cols.append(F.lit(None).cast("string").alias("location"))
+    if "last_event_id" in status_df.columns:
+        status_cols.append("last_event_id")
+    else:
+        status_cols.append(F.lit(None).cast("string").alias("last_event_id"))
+
+    joined = status_df.select(*status_cols).join(
         ship_cols, on="shipment_id", how="left"
     )
 
@@ -386,6 +409,8 @@ def enrich_shipment_status(
         "shipment_id",
         "status",
         "event_time",
+        "location",
+        "last_event_id",
         "ingest_time",
         "promised_date",
         avg_speed.alias("avg_speed_kmh"),
@@ -415,7 +440,16 @@ def upsert_shipment_status(
         if sync_status:
             existing_cols = set(spark.read.format("delta").load(target_uri).columns)
             keep_newer = "t.event_time IS NULL OR s.event_time >= t.event_time"
-            for col in ("status", "event_time", "ingest_time", "ETA", "at_risk", "delay_risk_score"):
+            for col in (
+                "status",
+                "event_time",
+                "ingest_time",
+                "location",
+                "last_event_id",
+                "ETA",
+                "at_risk",
+                "delay_risk_score",
+            ):
                 if col in existing_cols:
                     update_cols[col] = f"CASE WHEN {keep_newer} THEN s.{col} ELSE t.{col} END"
         (

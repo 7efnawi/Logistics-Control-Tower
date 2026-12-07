@@ -30,14 +30,9 @@ EVENT_SCHEMA = StructType([
     StructField("ingest_time", TimestampType(), True),
 ])
 
-STATUS_SCHEMA = StructType([
-    StructField("shipment_id", StringType(), False),
-    StructField("status", StringType(), True),
-    StructField("event_time", TimestampType(), True),
-    StructField("location", StringType(), True),
-    StructField("last_event_id", StringType(), True),
-    StructField("ingest_time", TimestampType(), True),
-])
+# Canonical 11-column silver/shipment_status schema, shared with eta_job.
+# stream_job owns columns 1-6; eta_job owns columns 7-11 (NULL until enriched).
+STATUS_SCHEMA = config.STATUS_SCHEMA
 
 
 def ensure_tables(spark) -> None:
@@ -111,6 +106,14 @@ def process_batch(batch_df: DataFrame, batch_id: int) -> None:
                     "location": "s.location",
                     "last_event_id": "s.event_id",
                     "ingest_time": "s.ingest_time",
+                    # Columns 7-11 are owned by Role 3 (eta_job); initialise NULL
+                    # so the table keeps the canonical 11-column shape even when
+                    # stream_job creates it first.
+                    "promised_date": F.lit(None),
+                    "avg_speed_kmh": F.lit(None),
+                    "ETA": F.lit(None),
+                    "at_risk": F.lit(False),
+                    "delay_risk_score": F.lit(None),
                 }
             )
             .execute()

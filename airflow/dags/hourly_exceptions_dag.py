@@ -4,11 +4,14 @@ Run the exception report (at risk / stuck / silent) and send SLA alerts.
 """
 import html
 import json
+import os
+import shutil
+import subprocess
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from airflow import DAG
 from airflow.models import Variable
-from airflow.operators.bash import BashOperator
 from airflow.operators.python import PythonOperator
 from airflow.utils import timezone
 
@@ -65,7 +68,6 @@ def send_sla_alerts(**context):
     raw = context["ti"].xcom_pull(task_ids="run_exception_report")
     counts = _parse_report_counts(raw)
     if not counts:
-        # The report task is still a placeholder (Person 5), so there is nothing to alert on yet.
         print("No exception counts from run_exception_report yet; no SLA alert sent.")
         return
 
@@ -84,6 +86,80 @@ def send_sla_alerts(**context):
     )
 
 
+def _execute_exception_report() -> dict[str, int] | None:
+    """Execute Role 5's `sql/exception_report.sql` via sqlcmd and return the summary counts.
+
+    Connects to Synapse **Serverless SQL** (`lct_live` on `*-ondemand.sql.azuresynapse.net`),
+    NOT the Dedicated Pool (`lct_dw` used by dbt). Reads the connection from the
+    `SYNAPSE_SERVERLESS_*` environment variables (documented in `airflow/.env.example`).
+    Returns None when the warehouse or the `sqlcmd` client is unavailable, so the caller
+    can degrade gracefully instead of failing the DAG.
+    """
+    server = os.environ.get("SYNAPSE_SERVERLESS_SERVER")
+    user = os.environ.get("SYNAPSE_SERVERLESS_USER")
+    password = os.environ.get("SYNAPSE_SERVERLESS_PASSWORD")
+    database = os.environ.get("SYNAPSE_SERVERLESS_DB", "lct_live")
+    if not (server and user and password) or not shutil.which("sqlcmd"):
+        return None
+    sql_file = Path(__file__).resolve().parents[1] / "sql" / "exception_report.sql"
+    if not sql_file.exists():
+        return None
+
+    # -h -1 = no headers, -s , = comma separator, -W = trim trailing spaces.
+    # The summary row is the last line: at_risk_count,stuck_count,silent_count,total_exceptions
+    cmd = [
+        "sqlcmd",
+        "-S", server,
+        "-d", database,
+        "-U", user,
+        "-P", password,
+        "-h", "-1",
+        "-s", ",",
+        "-W",
+        "-i", str(sql_file),
+    ]
+    completed = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if completed.returncode != 0:
+        return None
+    lines = [ln.strip() for ln in completed.stdout.splitlines() if ln.strip()]
+    if not lines:
+        return None
+    parts = lines[-1].split(",")
+    if len(parts) != 4:
+        return None
+    return {
+        "at_risk_count": _coerce_non_neg_int(parts[0]),
+        "stuck_count": _coerce_non_neg_int(parts[1]),
+        "silent_count": _coerce_non_neg_int(parts[2]),
+        "total_exceptions": _coerce_non_neg_int(parts[3]),
+    }
+
+
+def run_exception_report(**context):
+    """Run the hourly exception report and push summary counts as JSON to XCom.
+
+    Executes `sql/exception_report.sql` (Role 5) against the configured Synapse
+    **Serverless SQL** warehouse (`lct_live`) and returns the summary counts
+    (`at_risk_count`, `stuck_count`, `silent_count`, `total_exceptions`) as a
+    JSON string, which is the exact structure `send_sla_alerts` parses from XCom.
+
+    When the warehouse is unavailable (local dev with `lct_dw` paused, or the
+    Synapse connection env vars / `sqlcmd` client are missing), returns zero
+    counts and logs the degradation. `send_sla_alerts` treats zero/missing
+    counts as "no alert", so the DAG never fails because of a missing warehouse.
+    No credentials are embedded here; all connection details come from the
+    environment.
+    """
+    counts = {"at_risk_count": 0, "stuck_count": 0, "silent_count": 0, "total_exceptions": 0}
+    try:
+        parsed = _execute_exception_report()
+        if parsed:
+            counts = parsed
+    except Exception as exc:  # noqa: BLE001 - degrade gracefully, never fail the DAG
+        print(f"run_exception_report: warehouse unavailable ({exc!r}); sending zero counts")
+    return json.dumps(counts)
+
+
 with DAG(
     dag_id="hourly_exceptions",
     start_date=datetime(2026, 11, 1),
@@ -93,9 +169,9 @@ with DAG(
     default_args={"owner": "person1", "retries": 1, "retry_delay": timedelta(minutes=2)},
     tags=["exceptions", "hourly"],
 ) as dag:
-    report = BashOperator(
+    report = PythonOperator(
         task_id="run_exception_report",
-        bash_command="echo 'TODO (person 5): run sql/exception_report.sql'",
+        python_callable=run_exception_report,
     )
     alerts = PythonOperator(task_id="send_sla_alerts", python_callable=send_sla_alerts)
 

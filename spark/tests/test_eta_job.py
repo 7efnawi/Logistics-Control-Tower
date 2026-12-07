@@ -395,3 +395,135 @@ def test_run_eta_job_without_spark_returns_materialized_rows(spark, tmp_path: Pa
     assert len(rows) == 1
     assert rows[0]["shipment_id"] == "S000040"
     assert rows[0]["ETA"] is not None
+
+
+def test_eta_job_creates_full_11_column_schema_when_table_missing(spark, tmp_path: Path):
+    """eta_job must create silver/shipment_status with all 11 canonical columns
+    when no table exists (eta_job runs before stream_job)."""
+    shipments = [
+        {
+            "shipment_id": "S000050",
+            "origin_port_id": "ALX",
+            "origin": "Alexandria",
+            "origin_lat": 31.20,
+            "origin_lon": 29.92,
+            "destination": "Cairo",
+            "dest_lat": 30.04,
+            "dest_lon": 31.24,
+            "carrier_id": "C1",
+            "lane": "Alexandria-Cairo",
+            "pickup_time": "2026-12-01T08:00:00Z",
+            "promised_date": "2026-12-02T08:00:00Z",
+        }
+    ]
+    events = [
+        {
+            "shipment_id": "S000050",
+            "status": "picked_up",
+            "event_time": "2026-12-01T08:00:00Z",
+            "ingest_time": "2026-12-01T08:00:05Z",
+            "location": "Alexandria",
+        },
+    ]
+    _write_jsonl(tmp_path / "bronze" / "batch" / "shipments.json", shipments)
+    _write_jsonl(tmp_path / "bronze" / "stream" / "events" / "events_000001.json", events)
+
+    run_eta_job(data_dir=tmp_path, spark=spark, status_mode="batch")
+
+    cols = spark.read.format("delta").load(
+        to_spark_uri(tmp_path / "silver" / "shipment_status")
+    ).columns
+    expected = [
+        "shipment_id",
+        "status",
+        "event_time",
+        "location",
+        "last_event_id",
+        "ingest_time",
+        "promised_date",
+        "avg_speed_kmh",
+        "ETA",
+        "at_risk",
+        "delay_risk_score",
+    ]
+    assert set(cols) == set(expected), f"columns={cols}"
+    row = (
+        spark.read.format("delta")
+        .load(to_spark_uri(tmp_path / "silver" / "shipment_status"))
+        .collect()[0]
+    )
+    # Role-2-owned columns populated by batch-mode status sync
+    assert row["location"] == "Alexandria"
+    assert row["last_event_id"] == "S000050:picked_up"
+    # Role-3-owned columns populated by enrichment
+    assert row["promised_date"] is not None
+    assert row["ETA"] is not None
+    assert row["at_risk"] is True
+    assert row["delay_risk_score"] is not None
+
+
+def test_eta_job_automerge_adds_eta_columns_to_stream_created_table(spark, tmp_path: Path):
+    """stream_job creates table with 6 columns; eta_job autoMerge must add the
+    5 Role-3 columns, yielding the full 11-column canonical schema."""
+    # Pre-seed a Delta table shaped exactly like stream_job's output (6 columns).
+    status_df = spark.createDataFrame(
+        [("S000060", "customs", "2026-12-01T10:30:00Z", "Port Said", "e1", "2026-12-01T10:30:05Z")],
+        ["shipment_id", "status", "event_time", "location", "last_event_id", "ingest_time"],
+    ).withColumn("event_time", F.to_timestamp("event_time")).withColumn(
+        "ingest_time", F.to_timestamp("ingest_time")
+    )
+    status_df.write.format("delta").mode("overwrite").save(
+        to_spark_uri(tmp_path / "silver" / "shipment_status")
+    )
+
+    shipments = [
+        {
+            "shipment_id": "S000060",
+            "origin_port_id": "PSD",
+            "origin": "Port Said",
+            "origin_lat": 31.26,
+            "origin_lon": 32.30,
+            "destination": "Cairo",
+            "dest_lat": 30.04,
+            "dest_lon": 31.24,
+            "carrier_id": "C1",
+            "lane": "Port Said-Cairo",
+            "pickup_time": "2026-12-01T08:00:00Z",
+            "promised_date": "2026-12-02T08:00:00Z",
+        }
+    ]
+    _write_jsonl(tmp_path / "bronze" / "batch" / "shipments.json", shipments)
+
+    run_eta_job(data_dir=tmp_path, spark=spark, status_mode="batch")
+
+    cols = spark.read.format("delta").load(
+        to_spark_uri(tmp_path / "silver" / "shipment_status")
+    ).columns
+    expected = [
+        "shipment_id",
+        "status",
+        "event_time",
+        "location",
+        "last_event_id",
+        "ingest_time",
+        "promised_date",
+        "avg_speed_kmh",
+        "ETA",
+        "at_risk",
+        "delay_risk_score",
+    ]
+    assert set(cols) == set(expected), f"columns={cols}"
+    row = (
+        spark.read.format("delta")
+        .load(to_spark_uri(tmp_path / "silver" / "shipment_status"))
+        .collect()[0]
+    )
+    # Role-2-owned columns preserved by sync_status keep-newer guard
+    assert row["location"] == "Port Said"
+    assert row["last_event_id"] == "e1"
+    assert row["status"] == "customs"
+    # Role-3-owned columns added by autoMerge + enrichment
+    assert row["promised_date"] is not None
+    assert row["ETA"] is not None
+    assert row["at_risk"] is True
+    assert row["delay_risk_score"] is not None

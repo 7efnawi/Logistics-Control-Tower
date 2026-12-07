@@ -181,3 +181,40 @@ def test_streaming_paths_follow_data_contract_and_remote_uris():
     assert remote_paths.bronze_gps_dir == "abfss://lake@acct.dfs.core.windows.net/bronze/stream/gps"
     assert batch_config.is_remote_uri(remote_paths.bronze_events_dir)
     assert spark_session.get_spark is not None
+
+
+def test_stream_job_creates_full_11_column_status_table(spark, tables):
+    """stream_job must create silver/shipment_status with all 11 canonical columns,
+    initialising Role-3-owned columns to NULL/false defaults."""
+    stream_job.process_batch(
+        make_events(spark, [
+            ("e1", "S001", "picked_up", datetime(2026, 11, 20, 8, 0), "Alexandria", datetime(2026, 11, 20, 8, 0, 5)),
+        ]),
+        0,
+    )
+
+    cols = spark.read.format("delta").load(config.to_spark_uri(config.SILVER_STATUS)).columns
+    expected = [
+        "shipment_id",
+        "status",
+        "event_time",
+        "location",
+        "last_event_id",
+        "ingest_time",
+        "promised_date",
+        "avg_speed_kmh",
+        "ETA",
+        "at_risk",
+        "delay_risk_score",
+    ]
+    assert set(cols) == set(expected), f"columns={cols}"
+    row = read_status(spark, "S001")
+    assert row.status == "picked_up"
+    assert row.location == "Alexandria"
+    assert row.last_event_id == "e1"
+    # Role-3-owned columns are NULL/false until eta_job enriches
+    assert row.promised_date is None
+    assert row.avg_speed_kmh is None
+    assert row.ETA is None
+    assert row.at_risk is False
+    assert row.delay_risk_score is None
