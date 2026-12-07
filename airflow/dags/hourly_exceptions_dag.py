@@ -89,15 +89,16 @@ def send_sla_alerts(**context):
 def _execute_exception_report() -> dict[str, int] | None:
     """Execute Role 5's `sql/exception_report.sql` via sqlcmd and return the summary counts.
 
-    Reads the Synapse connection from the standard `SYNAPSE_*` environment
-    variables (same convention as `dbt/profiles.yml.example`). Returns None when
-    the warehouse or the `sqlcmd` client is unavailable, so the caller can
-    degrade gracefully instead of failing the DAG.
+    Connects to Synapse **Serverless SQL** (`lct_live` on `*-ondemand.sql.azuresynapse.net`),
+    NOT the Dedicated Pool (`lct_dw` used by dbt). Reads the connection from the
+    `SYNAPSE_SERVERLESS_*` environment variables (documented in `airflow/.env.example`).
+    Returns None when the warehouse or the `sqlcmd` client is unavailable, so the caller
+    can degrade gracefully instead of failing the DAG.
     """
-    server = os.environ.get("SYNAPSE_SERVER")
-    user = os.environ.get("SYNAPSE_USER")
-    password = os.environ.get("SYNAPSE_PASSWORD")
-    database = os.environ.get("SYNAPSE_DATABASE", "lct_live")
+    server = os.environ.get("SYNAPSE_SERVERLESS_SERVER")
+    user = os.environ.get("SYNAPSE_SERVERLESS_USER")
+    password = os.environ.get("SYNAPSE_SERVERLESS_PASSWORD")
+    database = os.environ.get("SYNAPSE_SERVERLESS_DB", "lct_live")
     if not (server and user and password) or not shutil.which("sqlcmd"):
         return None
     sql_file = Path(__file__).resolve().parents[1] / "sql" / "exception_report.sql"
@@ -138,7 +139,7 @@ def run_exception_report(**context):
     """Run the hourly exception report and push summary counts as JSON to XCom.
 
     Executes `sql/exception_report.sql` (Role 5) against the configured Synapse
-    Serverless warehouse and returns the summary counts
+    **Serverless SQL** warehouse (`lct_live`) and returns the summary counts
     (`at_risk_count`, `stuck_count`, `silent_count`, `total_exceptions`) as a
     JSON string, which is the exact structure `send_sla_alerts` parses from XCom.
 
