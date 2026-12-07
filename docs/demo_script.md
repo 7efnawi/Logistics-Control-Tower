@@ -85,7 +85,13 @@ ORDER BY scorecard_month DESC, carrier_id, lane;
 
 ---
 
-## 3. Post-Demo Cost Control (Mandatory)
+## 3. Screenshots & Evidence Folder
+
+Save all captured Dry-Run / Demo screenshots into [docs/screenshots/](./screenshots/README.md) using the filenames listed there (`01_late_events_vw_shipment_status.png` through `04_exception_report_and_airflow.png`).
+
+---
+
+## 4. Post-Demo Cost Control (Mandatory)
 
 > [!CAUTION]
 > Immediately after the Dry-Run (Days 19–20) and immediately after the Final Demo (Day 21), go to **Synapse Studio → Manage → SQL pools** and click **Pause** on `lct_dw` (`DW100c`).
