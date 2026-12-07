@@ -77,3 +77,18 @@
 | `mart_port_dwell_time` | `port_month`, `origin_port_id` | Avg, min, max hours between `at_port_at` → `customs_at` |
 | `mart_customs_time` | `customs_month`, `origin_port_id` | Avg, min, max hours between `customs_at` → `out_for_delivery_at` |
 | `mart_carrier_scorecards` | `scorecard_month`, `carrier_id`, `lane` | Monthly carrier performance by lane (≥ 3 months history): On-Time %, Port Dwell, Customs Time, Total Transit Time |
+
+---
+
+## 5. Sign-Off Matrix (Roles 1–5)
+
+| Role | Owner | Artifact | Status | Reviewer | Date |
+|------|-------|----------|--------|----------|------|
+| **Role 1** | Simulator + Airflow | `simulator/generate.py`, `airflow/dags/*.py` | Pending | — | — |
+| **Role 2** | Spark Streaming | `spark/stream_job.py`, `spark/gps_job.py` | Pending | — | — |
+| **Role 3** | Spark Batch + ETA | `spark/eta_job.py`, `spark/daily_facts.py`, `spark/eta_math.py` | Pending | — | — |
+| **Role 4** | Synapse + dbt (lead) | `sql/synapse/`, `dbt/`, `sql/exception_report.sql` | Pending | — | — |
+| **Role 5** | SQL Exceptions + QA + Docs | `sql/exception_report.sql`, `docs/` | Pending | — | — |
+
+> All roles are marked **Pending** pending formal review. Do not mark any role as signed off until the artifact has been reviewed and approved by the respective role owner and the team lead (Role 4).
+

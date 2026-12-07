@@ -31,15 +31,14 @@ except ImportError:
 # The Variable is still called `stream_output_path`; a directory also works (newest file inside is used).
 DEFAULT_HEARTBEAT_PATH = "/opt/airflow/data/_heartbeat/stream_job.txt"
 
-# The real start command is:
-#   cd /opt/airflow && nohup python -m spark.stream_job > /opt/airflow/logs/stream_job.log 2>&1 < /dev/null &
-# but the official Airflow image has no Java/PySpark, so it cannot run here yet. Until the team
-# builds a custom image (or starts the job elsewhere), the default only logs a clear message.
-# Set the Airflow Variable `stream_restart_cmd` to the real command once it can run.
-# In Azure, use an async Synapse/Livy trigger instead.
+# Default restart command: launch spark/stream_job.py from the mounted repo path
+# (/opt/airflow/spark is mounted from the repo's spark/ directory). The custom
+# airflow image (airflow/Dockerfile) bundles OpenJDK 17 + PySpark, so this can
+# run inside the worker. Override at any time via the Airflow Variable
+# `stream_restart_cmd` (e.g. an async Synapse/Livy trigger in Azure).
 DEFAULT_STREAM_RESTART_CMD = (
-    "echo 'WARNING: no restart command configured. spark.stream_job needs Java 17 + PySpark, "
-    "which the Airflow image does not have. Set the Variable stream_restart_cmd.'"
+    "cd /opt/airflow && nohup python -m spark.stream_job "
+    "> /opt/airflow/logs/stream_job.log 2>&1 < /dev/null &"
 )
 # The job refreshes the heartbeat every 30s, so 5 minutes of silence means it is down.
 DEFAULT_MAX_AGE_MINUTES = "5"
