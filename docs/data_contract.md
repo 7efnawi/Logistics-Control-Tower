@@ -1,6 +1,6 @@
 # Logistics Control Tower — Cross-Team Data Contract
 
-> **Status:** Draft / Proposed Baseline — pending Role 1/2/3/5 sign-off  
+> **Status:** Aligned Baseline — Pending Formal Role 1–5 Sign-Off  
 > **Owner:** Role 4 (Synapse + dbt) & Role 5 (Data Contract + SQL + QA)  
 > **Storage Account:** `adlslogisticsdepi19` (`https://adlslogisticsdepi19.dfs.core.windows.net/`)
 
@@ -28,10 +28,31 @@
 | `silver/last_ping` | `https://adlslogisticsdepi19.dfs.core.windows.net/silver/last_ping/` | `dbo.vw_last_ping_live` | 1 row per `shipment_id`; `MERGE` only when `s.ping_time > t.ping_time` |
 | `silver/shipment_events` | `https://adlslogisticsdepi19.dfs.core.windows.net/silver/shipment_events/` | `dbo.vw_shipment_events_live` | Append/deduped event log keyed by `event_id` |
 
+### 2.1 `silver/shipment_status` Canonical 11-Column Schema (`spark/config.py:STATUS_SCHEMA`)
+
+| # | Column Name | Spark Type | Owner | Notes / Default |
+|---|---|---|---|---|
+| 1 | `shipment_id` | `STRING` | Role 2 | Primary key (`NOT NULL`) |
+| 2 | `status` | `STRING` | Role 2 | Latest shipment milestone status |
+| 3 | `event_time` | `TIMESTAMP` | Role 2 | Event timestamp (UTC); `MERGE` keeps newer `s.event_time > t.event_time` |
+| 4 | `location` | `STRING` | Role 2 | Current event location (nullable) |
+| 5 | `last_event_id` | `STRING` | Role 2 | Deterministic / source event ID (nullable) |
+| 6 | `ingest_time` | `TIMESTAMP` | Role 2 | Simulator/stream ingestion timestamp (UTC) |
+| 7 | `promised_date` | `TIMESTAMP` | Role 3 | `NULL` until Role 3 (`eta_job`) enriches |
+| 8 | `avg_speed_kmh` | `DOUBLE` | Role 3 | `NULL` until Role 3 enriches |
+| 9 | `ETA` | `TIMESTAMP` | Role 3 | `NULL` until Role 3 enriches |
+| 10 | `at_risk` | `BOOLEAN` | Role 3 | `false` until Role 3 enriches (`ETA > promised_date`) |
+| 11 | `delay_risk_score` | `DOUBLE` | Role 3 | `NULL`/`0` until Role 3 enriches (`DoubleType` in `STATUS_SCHEMA`; `eta_job.py` writes `0`–`100` integer score) |
+
+### 2.2 Other `lct_live` Serverless View Schemas (`sql/synapse/01_serverless_views.sql`)
+
+- **`dbo.vw_last_ping_live`** (`silver/last_ping`): `shipment_id` (`STRING`), `lat` (`DOUBLE`), `lon` (`DOUBLE`), `speed_kmh` (`DOUBLE`), `ping_time` (`TIMESTAMP`), `ingest_time` (`TIMESTAMP`).
+- **`dbo.vw_shipment_events_live`** (`silver/shipment_events`): `event_id` (`STRING`), `shipment_id` (`STRING`), `status` (`STRING`), `event_time` (`TIMESTAMP`), `location` (`STRING`), `ingest_time` (`TIMESTAMP`).
+
 **Role 5 Exception Rules (consuming Role 4 Serverless Views, never raw paths):**
-- **At risk:** `vw_shipment_status_live` where `status <> 'delivered'` and (`ETA > promised_date` or `at_risk = true`).
+- **At risk:** `vw_shipment_status_live` where `status <> 'delivered'` and (`at_risk = 1` or `ETA > promised_date`).
 - **Stuck Shipment:** `vw_shipment_status_live` where `status <> 'delivered'` and `CAST(event_time AS DATETIME2) < DATEADD(HOUR, -48, <ref_utc>)`.
-- **Silent GPS:** `vw_last_ping_live` joined with active shipments where `CAST(ping_time AS DATETIME2) < DATEADD(HOUR, -6, <ref_utc>)`.
+- **Silent GPS:** `vw_shipment_status_live` `LEFT JOIN` `latest_ping` (`SELECT shipment_id, MAX(CAST(ping_time AS DATETIME2)) AS last_ping_time FROM vw_last_ping_live GROUP BY shipment_id`) where `status <> 'delivered'` and (`last_ping_time < DATEADD(HOUR, -6, <ref_utc>)` or (`last_ping_time IS NULL` and `event_time < DATEADD(HOUR, -6, <ref_utc>)`)).
 - **Reference Clock (`<ref_utc>`):** Use `SYSUTCDATETIME()` for live production data; when validating against replayed/sample simulator batches, compare against the replay clock (e.g., `MAX(ingest_time)` / `MAX(event_time)`).
 
 ---
@@ -77,3 +98,18 @@
 | `mart_port_dwell_time` | `port_month`, `origin_port_id` | Avg, min, max hours between `at_port_at` → `customs_at` |
 | `mart_customs_time` | `customs_month`, `origin_port_id` | Avg, min, max hours between `customs_at` → `out_for_delivery_at` |
 | `mart_carrier_scorecards` | `scorecard_month`, `carrier_id`, `lane` | Monthly carrier performance by lane (≥ 3 months history): On-Time %, Port Dwell, Customs Time, Total Transit Time |
+
+---
+
+## 5. Sign-Off Matrix (Roles 1–5)
+
+| Role | Owner | Artifact | Status | Reviewer | Date |
+|------|-------|----------|--------|----------|------|
+| **Role 1** | Simulator + Airflow | `simulator/generate.py`, `airflow/dags/*.py` | Pending | — | — |
+| **Role 2** | Spark Streaming | `spark/stream_job.py`, `spark/gps_job.py` | Pending | — | — |
+| **Role 3** | Spark Batch + ETA | `spark/eta_job.py`, `spark/daily_facts.py`, `spark/eta_math.py` | Pending | — | — |
+| **Role 4** | Synapse + dbt (lead) | `sql/synapse/`, `dbt/`, `sql/exception_report.sql` | Pending | — | — |
+| **Role 5** | SQL Exceptions + QA + Docs | `sql/exception_report.sql`, `docs/` | Pending | — | — |
+
+> All roles are marked **Pending** pending formal review. Do not mark any role as signed off until the artifact has been reviewed and approved by the respective role owner and the team lead (Role 4).
+
