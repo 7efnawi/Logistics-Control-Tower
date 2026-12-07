@@ -82,7 +82,7 @@ def send_alert(**context):
     now = timezone.utcnow().isoformat()
     run_id = html.escape(str(context.get("run_id", "n/a")))
     restart_cmd = Variable.get("stream_restart_cmd", default_var=DEFAULT_STREAM_RESTART_CMD)
-    restarted = restart_cmd != DEFAULT_STREAM_RESTART_CMD
+    restarted = bool(restart_cmd.strip())
     subject = (
         "[Logistics Control Tower] Stream was down and restart ran"
         if restarted

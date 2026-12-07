@@ -48,7 +48,7 @@ jobs:
         run: .venv/bin/python scripts/check_env.py
 
       - name: Generate sample data (simulator)
-        run: .venv/bin/python simulator/generate.py --mode sample --out data
+        run: .venv/bin/python simulator/generate.py --mode backfill --shipments 300 --days 90 --out data
 
       - name: Load local sample into DuckDB + Gold Parquet
         run: .venv/bin/python scripts/load_local_sample.py
@@ -58,4 +58,5 @@ jobs:
 
       - name: Run dbt build (local / DuckDB)
         run: |
+          cp dbt/profiles.yml.example dbt/profiles.yml
           .venv/bin/dbt build --project-dir dbt --profiles-dir dbt --target local

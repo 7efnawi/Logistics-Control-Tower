@@ -151,6 +151,7 @@ python scripts/load_local_sample.py
 cd airflow
 docker compose up   # builds airflow/Dockerfile, mounts spark/, dbt/, sql/, simulator/, data/
 ```
+Then open `http://localhost:8080` and unpause the DAGs (`AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION` is `true` by default).
 The custom image bundles **OpenJDK 17**, **MS ODBC Driver 18 + `sqlcmd`**, and the team's Python packages.
 
 ---
@@ -218,7 +219,7 @@ The rule-based `delay_risk_score` achieves **100% precision** (no false alarms) 
 
 ## 8. CI Pipeline
 
-`.github/workflows/ci.yml` runs on every `push` to `main` and every `pull_request`:
+`.github/workflows/ci.yml` runs on every `push` to `main` and every `pull_request` targeting `main`:
 
 1. Set up Python 3.11 + Java 17
 2. Install `requirements.txt`

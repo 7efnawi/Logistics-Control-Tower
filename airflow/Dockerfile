@@ -31,8 +31,10 @@ ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
 # Install Microsoft ODBC Driver 18 + mssql-tools18 (provides `sqlcmd`) + unixodbc-dev.
 # This enables hourly_exceptions_dag.py (sqlcmd against Synapse Serverless SQL)
 # and dbt-synapse/pyodbc inside the Airflow worker.
-RUN curl https://packages.microsoft.com/keys/microsoft.asc | apt-key add - \
-    && curl https://packages.microsoft.com/config/debian/12/prod.list \
+RUN mkdir -p /usr/share/keyrings \
+    && curl -fsSL https://packages.microsoft.com/keys/microsoft.asc \
+        | gpg --dearmor -o /usr/share/keyrings/microsoft-prod.gpg \
+    && curl -fsSL https://packages.microsoft.com/config/debian/12/prod.list \
         > /etc/apt/sources.list.d/mssql-release.list \
     && apt-get update \
     && ACCEPT_EULA=Y apt-get install -y --no-install-recommends \
@@ -44,18 +46,18 @@ RUN curl https://packages.microsoft.com/keys/microsoft.asc | apt-key add - \
 # Add sqlcmd to PATH for non-interactive shells.
 ENV PATH="$PATH:/opt/mssql-tools18/bin"
 
+# Return to the airflow user (non-root) before pip install (base image blocks root pip).
+USER airflow
+
 # Copy the team's pinned Python requirements into the image.
-COPY requirements.txt /tmp/requirements.txt
+COPY --chown=airflow:root requirements.txt /tmp/requirements.txt
 
 # Install Python packages from requirements.txt.
 # Using --no-cache-dir to keep the image lean; Airflow's core dependencies
 # are already present in the base image, so we only add the team's extras.
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -r /tmp/requirements.txt \
-    && rm /tmp/requirements.txt
-
-# Return to the airflow user (non-root) for running the containers.
-USER airflow
+    && rm -f /tmp/requirements.txt
 
 WORKDIR /opt/airflow
 

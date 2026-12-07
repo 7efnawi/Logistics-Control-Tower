@@ -78,11 +78,16 @@ def _read_status(
         )
     if events_df is not None:
         win = Window.partitionBy("shipment_id").orderBy(F.col("event_time").desc(), F.col("ingest_time").desc())
-        return (
-            events_df.withColumn("_rn", F.row_number().over(win))
-            .filter(F.col("_rn") == 1)
-            .select("shipment_id", "status", "event_time", "ingest_time")
-        )
+        latest = events_df.withColumn("_rn", F.row_number().over(win)).filter(F.col("_rn") == 1)
+        cols = ["shipment_id", "status", "event_time", "ingest_time"]
+        cols.append("location" if "location" in events_df.columns else F.lit(None).cast("string").alias("location"))
+        if "last_event_id" in events_df.columns:
+            cols.append("last_event_id")
+        elif "event_id" in events_df.columns:
+            cols.append(F.col("event_id").alias("last_event_id"))
+        else:
+            cols.append(F.concat_ws(":", F.col("shipment_id"), F.col("status")).alias("last_event_id"))
+        return latest.select(*cols)
     if has_delta_status:
         return (
             spark.read.format("delta")
