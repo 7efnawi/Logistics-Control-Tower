@@ -24,4 +24,11 @@ Place captured screenshots from the **Days 19–20 Dry-Run** and **Day 21 Final 
 | [spark_daily_facts.png](dry_run/spark_daily_facts.png) | Role 3: Spark batch `daily_facts.py` (`facts=600`, `delivered=581`) | Captured |
 | [pytest_74_tests.png](dry_run/pytest_74_tests.png) | QA & Spark suite: `pytest -q` (`74 passed`) | Captured |
 
-> **Pending Azure captures (`final/`):** `01_late_events_vw_shipment_status.png`, `02_early_at_risk_flagging.png`, Azure `lct_dw` `03_carrier_scorecards_3months.png`, and Synapse `lct_live` `exception_report.sql` half of `04_exception_report_and_airflow.png`.
+> **Captured Azure Final Evidence (`final/`):**
+
+| File | Coverage | Status |
+|---|---|---|
+| [01_late_events_vw_shipment_status.png](final/01_late_events_vw_shipment_status.png) | Proof 1 (Azure `lct_live`): `vw_shipment_status_live` + `vw_shipment_events_live` late-event immunity | Captured |
+| [02_early_at_risk_flagging.png](final/02_early_at_risk_flagging.png) | Proof 2 (Azure `lct_live`): active shipments flagged `at_risk = 1` before `promised_date` | Captured |
+| [03_carrier_scorecards_3months.png](final/03_carrier_scorecards_3months.png) | Proof 3 (Azure `lct_dw`): `marts.mart_carrier_scorecards` over 5 months (`C1` vs `C4`) | Captured |
+| [04_exception_report_and_airflow.png](final/04_exception_report_and_airflow.png) | Proof 4 (Azure `lct_live`): `sql/exception_report.sql` output | Captured |
