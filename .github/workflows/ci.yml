@@ -21,12 +21,14 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
+      - name: Validate Airflow Docker Compose syntax
+        run: docker compose -f airflow/docker-compose.yaml config -q
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: "temurin"
           java-version: 17
-          cache: "gradle"  # caches dependency resolution metadata
 
       - name: Install system dependencies (Hadoop winutils not needed on Linux)
         run: |
@@ -34,23 +36,26 @@ jobs:
             openjdk-17-jre-headless
           echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64" >> $GITHUB_ENV
 
+      - name: Create virtual environment
+        run: python -m venv .venv
+
       - name: Install Python dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/pip install -r requirements.txt
 
       - name: Run environment pre-flight check
-        run: python scripts/check_env.py
+        run: .venv/bin/python scripts/check_env.py
 
       - name: Generate sample data (simulator)
-        run: python simulator/generate.py --mode sample --out data
+        run: .venv/bin/python simulator/generate.py --mode sample --out data
 
       - name: Load local sample into DuckDB + Gold Parquet
-        run: python scripts/load_local_sample.py
+        run: .venv/bin/python scripts/load_local_sample.py
 
       - name: Run pytest (Spark integration suite)
-        run: pytest spark/tests/ -v
+        run: .venv/bin/pytest spark/tests/ -v
 
       - name: Run dbt build (local / DuckDB)
         run: |
-          dbt build --project-dir dbt --profiles-dir dbt --target local
+          .venv/bin/dbt build --project-dir dbt --profiles-dir dbt --target local
