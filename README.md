@@ -203,7 +203,8 @@ Full workspace endpoints (`synapse-logistics-depi19`, `adlslogisticsdepi19`) and
 
 ### Prerequisites
 - **ODBC Driver 18 for SQL Server** installed on the client machine (required by `dbt/profiles.yml.example`; see [dbt/README.md](dbt/README.md)).
-- Environment variables configured: `SYNAPSE_SERVER`, `SYNAPSE_DB`, `SYNAPSE_USER`, `SYNAPSE_PASSWORD`.
+- Dedicated SQL Pool (`dbt` / `lct_dw`) env vars: `SYNAPSE_SERVER`, `SYNAPSE_DB`, `SYNAPSE_USER`, `SYNAPSE_PASSWORD`.
+- Serverless SQL (`Airflow hourly_exceptions` / `lct_live`) env vars: `SYNAPSE_SERVERLESS_SERVER`, `SYNAPSE_SERVERLESS_DB`, `SYNAPSE_SERVERLESS_USER`, `SYNAPSE_SERVERLESS_PASSWORD` (see [airflow/.env.example](airflow/.env.example)).
 
 ### Execution Steps
 1. **Serverless SQL (`Built-in` / `lct_live` — `$0` idle):**
@@ -257,10 +258,10 @@ xychart-beta
 
 ```mermaid
 flowchart LR
-    A["Python 3.11 + Java 17"] --> B["pip install requirements.txt"]
-    B --> C["pytest spark/tests/"]
-    C --> D["simulator sample backfill"]
-    D --> E["scripts/load_local_sample.py"]
+    A["Python 3.11 + Compose Check + Java 17"] --> B["pip install & check_env.py"]
+    B --> C["simulator backfill (300 x 90d)"]
+    C --> D["scripts/load_local_sample.py"]
+    D --> E["pytest spark/tests/"]
     E --> F["dbt build --target local"]
 ```
 
@@ -281,6 +282,7 @@ flowchart LR
 - [docs/data_contract.md](docs/data_contract.md) — Canonical schemas (`11-col` Silver, `16-col` Gold) & KPI definitions
 - [docs/synapse_setup_checklist.md](docs/synapse_setup_checklist.md) — Azure Synapse workspace, ADLS & RBAC setup
 - [docs/qa_report.md](docs/qa_report.md) — Local QA verification report & Role 2/3/4 suite cross-reference
+- [docs/demo_script.md](docs/demo_script.md) — Days 19–21 Dry-Run & Final Demo runbook + 4 SQL proofs
 - [ENVIRONMENT.md](ENVIRONMENT.md) — Team Python 3.11.9, Java 17 & Windows setup standard
 - [dbt/README.md](dbt/README.md) — dbt project guide & ODBC Driver 18 installation notes
 
