@@ -1,7 +1,7 @@
 # Logistics Control Tower — QA Verification Report (Role 5)
 
 > **Owner:** Faiza (Role 5 — SQL Exception Report + QA + Docs)  
-> **Scope:** Local (`$0`) QA verification of `sql/exception_report.sql`, late-event protection, `at_risk` timing, and KPI parity.
+> **Scope:** Local (`$0`) QA verification of `sql/exception_report.sql` (detail + summary queries) and cross-reference to upstream Role 2/3/4 test suites.
 
 ---
 
@@ -12,11 +12,11 @@ Executed `python -m unittest tests/qa/test_exception_report.py -v` (**6/6 passed
 | Check | Verified Behavior | Status |
 |---|---|---|
 | **View-Only Seam** | `sql/exception_report.sql` queries `dbo.vw_shipment_status_live` & `dbo.vw_last_ping_live` only (no raw `OPENROWSET`) | **PASS** |
-| **Hour-Boundary Accuracy** | Uses `DATEADD(HOUR, -48, @ref_time)` and `DATEADD(HOUR, -6, @ref_time)` instead of `DATEDIFF(HOUR, ...)` | **PASS** |
-| **Missing-Ping `LEFT JOIN`** | Active shipments with `NULL` ping and `event_time < ref_time - 6h` are flagged `is_silent = 1` | **PASS** |
-| **Delivered Exclusion** | `delivered` shipments are excluded even when timestamps are older than 48h or `at_risk = 1` | **PASS** |
-| **Early `At Risk` Flagging** | Shipments with `ETA > promised_date` are flagged `is_at_risk = 1` **before** `promised_date` arrives | **PASS** |
-| **Simulator Backfill QA** | 100-shipment backfill (`--seed 42`) produces zero duplicate `shipment_id`s and excludes delivered rows | **PASS** |
+| **Hour-Boundary & Future-Time Guards** | Uses `DATEADD(HOUR, -48, @ref_time)` and `DATEADD(HOUR, -6, @ref_time)` instead of `DATEDIFF(HOUR, ...)`, and returns `NULL` durations when `ref_time < event_time` | **PASS** |
+| **Missing-Ping `LEFT JOIN`** | Active shipments with `NULL` ping and `event_time < ref_time - 6h` are flagged `is_silent = 1` with `hours_since_ping = NULL` | **PASS** |
+| **Delivered Exclusion** | `delivered` shipments are excluded from both detail and summary counts even when timestamps are older than 48h or `at_risk = 1` | **PASS** |
+| **Isolated `At Risk` Branches** | Both `at_risk = 0` with `ETA > promised_date` and `at_risk = 1` with `ETA IS NULL` are flagged `is_at_risk = 1` **before** `promised_date` arrives | **PASS** |
+| **Simulator Backfill QA** | 100-shipment backfill (`--seed 42`) emits GPS + event files, yields zero duplicate `shipment_id`s, and `sql/exception_report.sql` detail + summary counts match independent expectations | **PASS** |
 
 ---
 

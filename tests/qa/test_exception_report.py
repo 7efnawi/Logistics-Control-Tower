@@ -1,11 +1,14 @@
-"""Role 5 QA tests for sql/exception_report.sql contract & classification logic.
+"""Role 5 QA tests executing sql/exception_report.sql contracts and logic locally ($0).
 
-Runs 100% locally ($0) using Python stdlib (unittest + sqlite3) and
-simulator/generate.py backfill data.
+Translates T-SQL dialect constructs in sql/exception_report.sql to SQLite so both
+the detailed query and summary-count query run directly against test fixtures and
+simulator/generate.py backfill output.
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import json
+import re
 import sqlite3
 import subprocess
 import sys
@@ -18,12 +21,47 @@ EXCEPTION_SQL = REPO_ROOT / "sql" / "exception_report.sql"
 SIMULATOR_PY = REPO_ROOT / "simulator" / "generate.py"
 
 
-def _classify_exceptions(
+def _tsql_to_sqlite_batches(sql_text: str) -> list[str]:
+    """Convert sql/exception_report.sql T-SQL batches into executable SQLite statements."""
+    cleaned = re.sub(r"(?m)^\s*--.*$", "", sql_text)
+    cleaned = re.sub(r"(?im)^\s*USE\s+\w+;\s*$", "", cleaned)
+    cleaned = re.sub(r"(?im)^\s*GO\s*$", "", cleaned)
+    cleaned = re.sub(r"(?im)^\s*DECLARE\s+@ref_time\s+.*?;\s*$", "", cleaned)
+    cleaned = re.sub(r";\s*WITH\b", "WITH", cleaned, flags=re.IGNORECASE)
+    cleaned = cleaned.replace("dbo.vw_shipment_status_live", "vw_shipment_status_live")
+    cleaned = cleaned.replace("dbo.vw_last_ping_live", "vw_last_ping_live")
+    cleaned = re.sub(r"CAST\(([^)]+?)\s+AS\s+DATETIME2\)", r"datetime(\1)", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"CAST\(\s*(.*?)\s+AS\s+DECIMAL\(\d+,\s*\d+\)\s*\)",
+        r"ROUND(\1, 2)",
+        cleaned,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    cleaned = re.sub(
+        r"DATEADD\(\s*HOUR\s*,\s*(-?\d+)\s*,\s*@ref_time\s*\)",
+        r"datetime(?, '\1 hours')",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"DATEDIFF\(\s*SECOND\s*,\s*([^,]+?)\s*,\s*([^)]+?)\s*\)",
+        r"(strftime('%s', \2) - strftime('%s', \1))",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    return [stmt.strip() for stmt in cleaned.split(";") if stmt.strip()]
+
+
+def _run_exception_report(
     status_rows: list[dict],
     ping_rows: list[dict],
     ref_time_iso: str,
-) -> list[dict]:
-    """Mirror sql/exception_report.sql classification in in-memory SQLite."""
+) -> tuple[list[dict], dict]:
+    """Execute both queries from sql/exception_report.sql in in-memory SQLite."""
+    batches = _tsql_to_sqlite_batches(EXCEPTION_SQL.read_text(encoding="utf-8"))
+    if len(batches) != 2:
+        raise AssertionError(f"Expected 2 SQL statements (detail + summary), got {len(batches)}")
+
     con = sqlite3.connect(":memory:")
     con.row_factory = sqlite3.Row
     try:
@@ -42,7 +80,7 @@ def _classify_exceptions(
         con.execute(
             """
             CREATE TABLE vw_last_ping_live (
-                shipment_id TEXT PRIMARY KEY,
+                shipment_id TEXT,
                 ping_time TEXT
             )
             """
@@ -56,8 +94,8 @@ def _classify_exceptions(
             [
                 (
                     r["shipment_id"],
-                    r["status"],
-                    r["event_time"],
+                    r.get("status"),
+                    r.get("event_time"),
                     r.get("promised_date"),
                     r.get("ETA"),
                     1 if r.get("at_risk") else 0,
@@ -70,48 +108,35 @@ def _classify_exceptions(
             [(p["shipment_id"], p["ping_time"]) for p in ping_rows],
         )
 
-        rows = con.execute(
-            """
-            WITH status_base AS (
-                SELECT *
-                FROM vw_shipment_status_live
-                WHERE COALESCE(status, '') <> 'delivered'
-            ),
-            classified AS (
-                SELECT
-                    s.shipment_id,
-                    s.status,
-                    CASE
-                        WHEN s.at_risk = 1
-                          OR (s.ETA IS NOT NULL AND s.promised_date IS NOT NULL
-                              AND datetime(s.ETA) > datetime(s.promised_date))
-                        THEN 1 ELSE 0
-                    END AS is_at_risk,
-                    CASE
-                        WHEN s.event_time IS NOT NULL
-                         AND datetime(s.event_time) < datetime(?, '-48 hours')
-                        THEN 1 ELSE 0
-                    END AS is_stuck,
-                    CASE
-                        WHEN (p.ping_time IS NULL AND s.event_time IS NOT NULL
-                              AND datetime(s.event_time) < datetime(?, '-6 hours'))
-                          OR (p.ping_time IS NOT NULL
-                              AND datetime(p.ping_time) < datetime(?, '-6 hours'))
-                        THEN 1 ELSE 0
-                    END AS is_silent
-                FROM status_base AS s
-                LEFT JOIN vw_last_ping_live AS p
-                  ON s.shipment_id = p.shipment_id
-            )
-            SELECT * FROM classified
-            WHERE is_at_risk = 1 OR is_stuck = 1 OR is_silent = 1
-            ORDER BY shipment_id
-            """,
-            (ref_time_iso, ref_time_iso, ref_time_iso),
-        ).fetchall()
-        return [dict(r) for r in rows]
+        detail_sql = batches[0].replace("@ref_time", "datetime(?)")
+        summary_sql = batches[1].replace("@ref_time", "datetime(?)")
+        detail_rows = [
+            dict(r) for r in con.execute(detail_sql, [ref_time_iso] * detail_sql.count("?")).fetchall()
+        ]
+        summary_row = dict(
+            con.execute(summary_sql, [ref_time_iso] * summary_sql.count("?")).fetchone()
+        )
+        return detail_rows, summary_row
     finally:
         con.close()
+
+
+def _latest_records(files: list[Path], time_key: str) -> dict[str, dict]:
+    """Read JSONL files and retain the latest record per shipment_id by time_key."""
+    latest: dict[str, dict] = {}
+    for path in files:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            sid = row["shipment_id"]
+            if sid not in latest or row[time_key] > latest[sid][time_key]:
+                latest[sid] = row
+    return latest
+
+
+def _parse_utc(ts: str) -> datetime:
+    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
 class TestExceptionReportContract(unittest.TestCase):
@@ -135,10 +160,10 @@ class TestExceptionReportContract(unittest.TestCase):
 
 
 class TestExceptionClassificationQA(unittest.TestCase):
-    """Verify At Risk, Stuck (>48h), Silent (>6h), and edge cases."""
+    """Verify At Risk, Stuck (>48h), Silent (>6h), summary counts, and edge cases."""
 
     def test_delivered_shipments_are_excluded(self) -> None:
-        results = _classify_exceptions(
+        results, summary = _run_exception_report(
             status_rows=[
                 {
                     "shipment_id": "S_DELIV",
@@ -153,66 +178,66 @@ class TestExceptionClassificationQA(unittest.TestCase):
             ref_time_iso="2026-12-10T00:00:00Z",
         )
         self.assertEqual(results, [])
+        self.assertEqual(summary["total_exceptions"], 0)
 
-    def test_stuck_and_silent_exact_hour_boundaries(self) -> None:
+    def test_stuck_silent_boundaries_and_future_timestamp_guards(self) -> None:
         ref_time = "2026-12-10T12:00:00Z"
-        results = _classify_exceptions(
+        results, summary = _run_exception_report(
             status_rows=[
-                # 48h 01m old -> stuck
-                {
-                    "shipment_id": "S_STUCK",
-                    "status": "customs",
-                    "event_time": "2026-12-08T11:59:00Z",
-                },
-                # 47h 59m old, ping 5h 59m old -> healthy
-                {
-                    "shipment_id": "S_OK",
-                    "status": "customs",
-                    "event_time": "2026-12-08T12:01:00Z",
-                },
-                # 10h old, no ping -> silent via LEFT JOIN
-                {
-                    "shipment_id": "S_NO_PING",
-                    "status": "picked_up",
-                    "event_time": "2026-12-10T02:00:00Z",
-                },
+                {"shipment_id": "S_STUCK", "status": "customs", "event_time": "2026-12-08T11:59:00Z"},
+                {"shipment_id": "S_OK", "status": "customs", "event_time": "2026-12-08T12:01:00Z"},
+                {"shipment_id": "S_NO_PING", "status": "picked_up", "event_time": "2026-12-10T02:00:00Z"},
+                # Future event_time with silent ping -> hours_in_status must stay NULL (not negative)
+                {"shipment_id": "S_FUTURE", "status": "at_port", "event_time": "2026-12-10T13:00:00Z"},
             ],
             ping_rows=[
                 {"shipment_id": "S_STUCK", "ping_time": "2026-12-10T11:00:00Z"},
                 {"shipment_id": "S_OK", "ping_time": "2026-12-10T06:01:00Z"},
+                {"shipment_id": "S_FUTURE", "ping_time": "2026-12-10T05:00:00Z"},
             ],
             ref_time_iso=ref_time,
         )
         by_id = {r["shipment_id"]: r for r in results}
-        self.assertEqual(set(by_id.keys()), {"S_STUCK", "S_NO_PING"})
-        self.assertEqual(by_id["S_STUCK"]["is_stuck"], 1)
-        self.assertEqual(by_id["S_STUCK"]["is_silent"], 0)
+        self.assertEqual(set(by_id.keys()), {"S_STUCK", "S_NO_PING", "S_FUTURE"})
+        self.assertEqual((by_id["S_STUCK"]["is_stuck"], by_id["S_STUCK"]["is_silent"]), (1, 0))
         self.assertEqual(by_id["S_NO_PING"]["is_silent"], 1)
+        self.assertIsNone(by_id["S_NO_PING"]["hours_since_ping"])
+        self.assertIsNone(by_id["S_FUTURE"]["hours_in_status"])
+        self.assertEqual(summary, {"at_risk_count": 0, "stuck_count": 1, "silent_count": 2, "total_exceptions": 3})
 
-    def test_at_risk_flagged_before_promised_date(self) -> None:
-        # Current ref_time is BEFORE promised_date, yet ETA > promised_date
-        results = _classify_exceptions(
+    def test_at_risk_branches_isolated_before_promised_date(self) -> None:
+        results, summary = _run_exception_report(
             status_rows=[
+                # Branch 1: at_risk=0, but ETA > promised_date
                 {
-                    "shipment_id": "S_RISK",
+                    "shipment_id": "S_ETA",
                     "status": "at_port",
                     "event_time": "2026-12-10T10:00:00Z",
                     "promised_date": "2026-12-12T00:00:00Z",
                     "ETA": "2026-12-13T06:00:00Z",
+                    "at_risk": False,
+                },
+                # Branch 2: at_risk=1 even when ETA is NULL
+                {
+                    "shipment_id": "S_FLAG",
+                    "status": "customs",
+                    "event_time": "2026-12-10T10:00:00Z",
+                    "promised_date": "2026-12-12T00:00:00Z",
+                    "ETA": None,
                     "at_risk": True,
-                }
+                },
             ],
             ping_rows=[
-                {"shipment_id": "S_RISK", "ping_time": "2026-12-10T11:30:00Z"}
+                {"shipment_id": "S_ETA", "ping_time": "2026-12-10T11:30:00Z"},
+                {"shipment_id": "S_FLAG", "ping_time": "2026-12-10T11:30:00Z"},
             ],
             ref_time_iso="2026-12-10T12:00:00Z",
         )
-        self.assertEqual(len(results), 1)
-        self.assertEqual(results[0]["is_at_risk"], 1)
-        self.assertEqual(results[0]["is_stuck"], 0)
-        self.assertEqual(results[0]["is_silent"], 0)
+        self.assertEqual({r["shipment_id"] for r in results}, {"S_ETA", "S_FLAG"})
+        self.assertTrue(all(r["is_at_risk"] == 1 and r["is_stuck"] == 0 and r["is_silent"] == 0 for r in results))
+        self.assertEqual(summary["at_risk_count"], 2)
 
-    def test_simulator_backfill_zero_duplicates_and_exceptions(self) -> None:
+    def test_simulator_backfill_matches_independent_exception_expectations(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             out_dir = Path(tmpdir)
             subprocess.run(
@@ -236,41 +261,45 @@ class TestExceptionClassificationQA(unittest.TestCase):
             )
 
             bronze_dir = out_dir / "bronze"
-            latest_status: dict[str, dict] = {}
-            for ev_file in sorted((bronze_dir / "stream" / "events").glob("events_*.json")):
-                for line in ev_file.read_text(encoding="utf-8").splitlines():
-                    if not line.strip():
-                        continue
-                    ev = json.loads(line)
-                    sid = ev["shipment_id"]
-                    if sid not in latest_status or ev["event_time"] > latest_status[sid]["event_time"]:
-                        latest_status[sid] = ev
+            event_files = sorted((bronze_dir / "stream" / "events").glob("events_*.json"))
+            gps_files = sorted((bronze_dir / "stream" / "gps").glob("gps_*.json"))
+            self.assertTrue(event_files)
+            self.assertTrue(gps_files)
 
-            latest_ping: dict[str, dict] = {}
-            for gp_file in sorted((bronze_dir / "stream" / "gps").glob("gps_*.json")):
-                for line in gp_file.read_text(encoding="utf-8").splitlines():
-                    if not line.strip():
-                        continue
-                    gp = json.loads(line)
-                    sid = gp["shipment_id"]
-                    if sid not in latest_ping or gp["ping_time"] > latest_ping[sid]["ping_time"]:
-                        latest_ping[sid] = gp
-
-            # Most of the 100 shipments have arrived by "now" (some near-now events may still be in flight)
+            latest_status = _latest_records(event_files, "event_time")
+            latest_ping = _latest_records(gps_files, "ping_time")
             self.assertGreaterEqual(len(latest_status), 90)
-            self.assertLessEqual(len(latest_status), 100)
-            max_clock = max(r["event_time"] for r in latest_status.values())
+            self.assertGreater(len(latest_ping), 0)
 
-            results = _classify_exceptions(
+            max_clock = max(r["event_time"] for r in latest_status.values())
+            ref_dt = _parse_utc(max_clock)
+            expected: dict[str, tuple[int, int]] = {}
+            for sid, row in latest_status.items():
+                if row["status"] == "delivered":
+                    continue
+                ev_dt = _parse_utc(row["event_time"])
+                ping_dt = _parse_utc(latest_ping[sid]["ping_time"]) if sid in latest_ping else None
+                stuck = int(ev_dt < ref_dt - timedelta(hours=48))
+                silent = int(
+                    (ping_dt is None and ev_dt < ref_dt - timedelta(hours=6))
+                    or (ping_dt is not None and ping_dt < ref_dt - timedelta(hours=6))
+                )
+                if stuck or silent:
+                    expected[sid] = (stuck, silent)
+
+            self.assertGreater(len(expected), 0, "Expected non-empty active exceptions in seeded backfill")
+
+            results, summary = _run_exception_report(
                 status_rows=list(latest_status.values()),
                 ping_rows=list(latest_ping.values()),
                 ref_time_iso=max_clock,
             )
-            # Every returned shipment must be active (not delivered) and unique
-            returned_ids = [r["shipment_id"] for r in results]
-            self.assertEqual(len(returned_ids), len(set(returned_ids)))
-            for r in results:
-                self.assertNotEqual(r["status"], "delivered")
+            actual = {r["shipment_id"]: (r["is_stuck"], r["is_silent"]) for r in results}
+            self.assertEqual(len(results), len(actual))
+            self.assertEqual(actual, expected)
+            self.assertEqual(summary["total_exceptions"], len(expected))
+            self.assertEqual(summary["stuck_count"], sum(s for s, _ in expected.values()))
+            self.assertEqual(summary["silent_count"], sum(si for _, si in expected.values()))
 
 
 if __name__ == "__main__":

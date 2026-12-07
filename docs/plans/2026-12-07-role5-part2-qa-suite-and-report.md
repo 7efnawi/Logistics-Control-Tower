@@ -4,7 +4,7 @@
 
 **Goal:** Build a zero-cost (`$0`) local QA test suite (`tests/qa/test_exception_report.py`) verifying `sql/exception_report.sql` contracts and exception classification rules against `simulator/generate.py` data, and document the QA findings in `docs/qa_report.md`.
 
-**Architecture:** `tests/qa/test_exception_report.py` validates both static SQL contract rules on `sql/exception_report.sql` (view-only seam, `DATEADD` cutoffs, `LEFT JOIN`, `'delivered'` exclusion) and dynamic classification behavior (`At risk`, `Stuck > 48h`, `Silent > 6h`, missing-ping `LEFT JOIN`, boundary minutes, zero duplicates) using `simulator/generate.py` + in-memory `sqlite3`. `docs/qa_report.md` summarizes the local QA evidence and cross-references `spark/tests/` and `dbt/` test suites.
+**Architecture:** `tests/qa/test_exception_report.py` validates both static SQL contract rules on `sql/exception_report.sql` (view-only seam, `DATEADD` cutoffs, `LEFT JOIN`, `'delivered'` exclusion) and dynamic execution of both the detail and summary queries from `sql/exception_report.sql` (via a deterministic T-SQL-to-SQLite adapter) against boundary fixtures and `simulator/generate.py` backfill data. `docs/qa_report.md` summarizes the local QA evidence and cross-references `spark/tests/` and `dbt/` test suites.
 
 **Tech Stack:** Python (`unittest`, `sqlite3`, `subprocess`), `simulator/generate.py`, `sql/exception_report.sql`.
 
@@ -30,14 +30,14 @@
 - Consumes: `sql/exception_report.sql`, `simulator/generate.py` (`--mode backfill --shipments 100 --days 10 --seed 42`).
 - Produces: Automated QA test suite runnable via `python -m unittest tests/qa/test_exception_report.py -v` or `pytest`.
 
-- [ ] **Step 1: Write `tests/qa/__init__.py` and `tests/qa/test_exception_report.py`**
+- [x] **Step 1: Write `tests/qa/__init__.py` and `tests/qa/test_exception_report.py`**
   Include:
   1. Static SQL contract tests on `sql/exception_report.sql` (uses `dbo.vw_shipment_status_live` & `dbo.vw_last_ping_live`, no `OPENROWSET`, uses `DATEADD(HOUR, -48` and `DATEADD(HOUR, -6`, uses `LEFT JOIN`, excludes `'delivered'`).
-  2. Boundary unit tests (`48h 01m` stuck vs `47h 59m` not stuck; `6h 01m` silent vs `5h 59m` not silent; active shipment with `NULL` ping > 6h flagged `Silent`; `delivered` shipment excluded even if old; `at_risk = 1` / `ETA > promised_date` flagged before `promised_date`).
-  3. Simulator backfill QA integration test (`100` shipments, `10` days, `seed 42`): verifies zero duplicate `shipment_id`s and that `Stuck` / `Silent` exceptions are detected cleanly on active shipments.
-- [ ] **Step 2: Run the QA test suite and confirm all tests pass**
+  2. Direct detail + summary query execution tests (`48h 01m` stuck vs `47h 59m` not stuck; `6h 01m` silent vs `5h 59m` not silent; active shipment with `NULL` ping > 6h flagged `Silent`; `ref_time < event_time` `NULL` duration guard; `delivered` shipment excluded even if old; isolated `at_risk = 0` with `ETA > promised_date` and `at_risk = 1` branches).
+  3. Simulator backfill QA integration test (`100` shipments, `10` days, `seed 42`): verifies GPS + event files exist, zero duplicate `shipment_id`s, and exact match between `sql/exception_report.sql` output/summary counts and independently derived `Stuck`/`Silent` expectations at the replay clock.
+- [x] **Step 2: Run the QA test suite and confirm all tests pass**
   Run: `python -m unittest tests/qa/test_exception_report.py -v`
-  Expected: `OK` (all tests pass).
+  Expected: `OK` (6/6 tests pass).
 
 ---
 
@@ -46,8 +46,8 @@
 **Files:**
 - Create: `docs/qa_report.md`
 
-- [ ] **Step 1: Write `docs/qa_report.md`**
+- [x] **Step 1: Write `docs/qa_report.md`**
   Document:
-  - Test execution scope and observed results from `tests/qa/test_exception_report.py`.
-  - Cross-reference to existing `spark/tests/` (`test_late_events.py`, `test_eta_job.py`, `test_risk_eval.py`) and `dbt` KPI tests (`64/64` local DuckDB tests).
+  - Test execution scope and observed results from `tests/qa/test_exception_report.py` (`6/6 passed`).
+  - Cross-reference to existing `spark/tests/` (`test_late_events.py`, `test_eta_job.py`, `test_risk_eval.py`) and `dbt` KPI models/tests.
   - Pending Azure live verification items (Part 4: running `sql/exception_report.sql` against `lct_live` once `silver/` Delta tables are live).
