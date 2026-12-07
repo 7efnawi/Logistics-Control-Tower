@@ -24,7 +24,7 @@
 - [x] `sql/exception_report.sql`: Implemented with `At Risk` (`at_risk = 1 OR ETA > promised_date`), `Stuck` (`DATEADD(HOUR, -48, @ref_time)`), `Silent` (`LEFT JOIN` + `DATEADD(HOUR, -6, @ref_time)`), detailed + summary queries.
 - [x] `airflow/dags/hourly_exceptions_dag.py`: Wired `run_exception_report` (`sqlcmd` on Synapse Serverless SQL `lct_live` via `SYNAPSE_SERVERLESS_*`) → XCom JSON → `send_sla_alerts`.
 - [x] `docs/architecture.md`: Architecture Diagram v1 (Mermaid) & 5-role seam table.
-- [x] `spark/tests/`: Automated tests for `test_late_events.py`, `test_eta_job.py`, `test_risk_eval.py`.
+- [x] `spark/tests/` (Roles 2–3 baseline): Automated tests for `test_late_events.py`, `test_eta_job.py`, `test_risk_eval.py`.
 
 ---
 
@@ -34,7 +34,7 @@
 - **Objective:** Update `docs/data_contract.md` to reflect the unified 11-column `silver/shipment_status` schema (from `spark/config.py` / `2f0a506`) and lock the contract status once reviewed.
 - **Deliverables:**
   - Updated `docs/data_contract.md` (11-column `silver/shipment_status` schema, `lct_live` view columns, KPI parity check, signed-off status).
-- **Dedicated Plan (when starting Part 1):** `docs/plans/YYYY-MM-DD-role5-part1-data-contract-signoff.md`
+- **Dedicated Plan (Part 1):** [2026-12-07-role5-part1-data-contract-signoff.md](./2026-12-07-role5-part1-data-contract-signoff.md)
 
 ### Part 2: Local Exception Report QA Suite & QA Report ($0)
 - **Objective:** Verify `sql/exception_report.sql` classification logic (`At risk`, `Stuck > 48h`, `Silent > 6h`, active-only filter, `LEFT JOIN` missing-ping handling, zero duplicates) locally against `simulator/generate.py` data and document QA results.

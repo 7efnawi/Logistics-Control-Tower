@@ -25,13 +25,15 @@
 - Reference: `sql/exception_report.sql:1-85`
 
 **Interfaces:**
-- Produces: Locked cross-team contract in `docs/data_contract.md` with explicit `silver/shipment_status` 11-column specification.
+**Produces:** Aligned cross-team contract in `docs/data_contract.md` with explicit `silver/shipment_status` 11-column specification and `lct_live` view columns, ready for formal Role 1–5 sign-off.
 
-- [ ] **Step 1: Update contract status in `docs/data_contract.md`**
-  Change `Draft / Proposed Baseline — pending Role 1/2/3/5 sign-off` to `Signed-Off / Locked Baseline (Roles 1–5 aligned on main)`.
-- [ ] **Step 2: Add `2.1 silver/shipment_status (11-Column Canonical Schema)` table**
-  Document all 11 columns from `spark/config.py:STATUS_SCHEMA` (`shipment_id`, `status`, `event_time`, `location`, `last_event_id`, `ingest_time`, `promised_date`, `avg_speed_kmh`, `ETA`, `at_risk`, `delay_risk_score`) with owner (Role 2 vs. Role 3) and default/nullability notes.
-- [ ] **Step 3: Align `Silent GPS` rule with `sql/exception_report.sql`**
-  Document the `LEFT JOIN` missing-ping branch (`last_ping_time IS NULL AND event_time < DATEADD(HOUR, -6, <ref_utc>)`) alongside `last_ping_time < DATEADD(HOUR, -6, <ref_utc>)`.
-- [ ] **Step 4: Cross-check all 11 column names against `spark/config.py`**
-  Run a quick check confirming all 11 fields appear in `docs/data_contract.md`.
+- [x] **Step 1: Align contract status in `docs/data_contract.md`**
+  Set status to `Aligned Baseline — Pending Formal Role 1–5 Sign-Off` until Roles 1–5 confirm sign-off.
+- [x] **Step 2: Add `2.1 silver/shipment_status` (11 columns) and `2.2` `lct_live` view columns**
+  Document all 11 columns from `spark/config.py:STATUS_SCHEMA` (`shipment_id`, `status`, `event_time`, `location`, `last_event_id`, `ingest_time`, `promised_date`, `avg_speed_kmh`, `ETA`, `at_risk`, `delay_risk_score`) plus `vw_last_ping_live` and `vw_shipment_events_live`.
+- [x] **Step 3: Align `Silent GPS` rule with `sql/exception_report.sql`**
+  Document the `latest_ping` aggregate (`MAX(CAST(ping_time AS DATETIME2)) AS last_ping_time` from `vw_last_ping_live`) and `LEFT JOIN` missing-ping branch (`last_ping_time IS NULL AND event_time < DATEADD(HOUR, -6, <ref_utc>)`).
+- [x] **Step 4: Cross-check all 11 column names against `spark/config.py`**
+  Confirm all 11 fields appear in `docs/data_contract.md`.
+- [ ] **Step 5: Complete Roles 1–5 review & lock `Signed-Off` status**
+  Once Roles 1, 2, 3, 4, and 5 confirm review on PR #24 / team check-in, update `docs/data_contract.md` status to `Signed-Off / Locked Baseline`.
