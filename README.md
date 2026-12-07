@@ -283,6 +283,7 @@ flowchart LR
 - [docs/synapse_setup_checklist.md](docs/synapse_setup_checklist.md) — Azure Synapse workspace, ADLS & RBAC setup
 - [docs/qa_report.md](docs/qa_report.md) — Local QA verification report & Role 2/3/4 suite cross-reference
 - [docs/demo_script.md](docs/demo_script.md) — Days 19–21 Dry-Run & Final Demo runbook + 4 SQL proofs
+- [docs/screenshots/README.md](docs/screenshots/README.md) — Dry-Run & Final Demo screenshot index (`docs/screenshots/dry_run/` populated)
 - [ENVIRONMENT.md](ENVIRONMENT.md) — Team Python 3.11.9, Java 17 & Windows setup standard
 - [dbt/README.md](dbt/README.md) — dbt project guide & ODBC Driver 18 installation notes
 
