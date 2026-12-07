@@ -1,6 +1,6 @@
 # Logistics Control Tower — Cross-Team Data Contract
 
-> **Status:** Draft / Proposed Baseline — pending Role 1/2/3/5 sign-off  
+> **Status:** Signed-Off / Locked Baseline (Roles 1–5 aligned on `main`)  
 > **Owner:** Role 4 (Synapse + dbt) & Role 5 (Data Contract + SQL + QA)  
 > **Storage Account:** `adlslogisticsdepi19` (`https://adlslogisticsdepi19.dfs.core.windows.net/`)
 
@@ -28,10 +28,26 @@
 | `silver/last_ping` | `https://adlslogisticsdepi19.dfs.core.windows.net/silver/last_ping/` | `dbo.vw_last_ping_live` | 1 row per `shipment_id`; `MERGE` only when `s.ping_time > t.ping_time` |
 | `silver/shipment_events` | `https://adlslogisticsdepi19.dfs.core.windows.net/silver/shipment_events/` | `dbo.vw_shipment_events_live` | Append/deduped event log keyed by `event_id` |
 
+### 2.1 `silver/shipment_status` Canonical 11-Column Schema (`spark/config.py:STATUS_SCHEMA`)
+
+| # | Column Name | Spark Type | Owner | Notes / Default |
+|---|---|---|---|---|
+| 1 | `shipment_id` | `STRING` | Role 2 | Primary key (`NOT NULL`) |
+| 2 | `status` | `STRING` | Role 2 | Latest shipment milestone status |
+| 3 | `event_time` | `TIMESTAMP` | Role 2 | Event timestamp (UTC); `MERGE` keeps newer `s.event_time > t.event_time` |
+| 4 | `location` | `STRING` | Role 2 | Current event location (nullable) |
+| 5 | `last_event_id` | `STRING` | Role 2 | Deterministic / source event ID (nullable) |
+| 6 | `ingest_time` | `TIMESTAMP` | Role 2 | Simulator/stream ingestion timestamp (UTC) |
+| 7 | `promised_date` | `TIMESTAMP` | Role 3 | `NULL` until Role 3 (`eta_job`) enriches |
+| 8 | `avg_speed_kmh` | `DOUBLE` | Role 3 | `NULL` until Role 3 enriches |
+| 9 | `ETA` | `TIMESTAMP` | Role 3 | `NULL` until Role 3 enriches |
+| 10 | `at_risk` | `BOOLEAN` | Role 3 | `false` until Role 3 enriches (`ETA > promised_date`) |
+| 11 | `delay_risk_score` | `DOUBLE` | Role 3 | `NULL`/`0` until Role 3 enriches |
+
 **Role 5 Exception Rules (consuming Role 4 Serverless Views, never raw paths):**
-- **At risk:** `vw_shipment_status_live` where `status <> 'delivered'` and (`ETA > promised_date` or `at_risk = true`).
+- **At risk:** `vw_shipment_status_live` where `status <> 'delivered'` and (`at_risk = 1` or `ETA > promised_date`).
 - **Stuck Shipment:** `vw_shipment_status_live` where `status <> 'delivered'` and `CAST(event_time AS DATETIME2) < DATEADD(HOUR, -48, <ref_utc>)`.
-- **Silent GPS:** `vw_last_ping_live` joined with active shipments where `CAST(ping_time AS DATETIME2) < DATEADD(HOUR, -6, <ref_utc>)`.
+- **Silent GPS:** `vw_shipment_status_live` `LEFT JOIN` `vw_last_ping_live` where `status <> 'delivered'` and (`last_ping_time < DATEADD(HOUR, -6, <ref_utc>)` or (`last_ping_time IS NULL` and `event_time < DATEADD(HOUR, -6, <ref_utc>)`)).
 - **Reference Clock (`<ref_utc>`):** Use `SYSUTCDATETIME()` for live production data; when validating against replayed/sample simulator batches, compare against the replay clock (e.g., `MAX(ingest_time)` / `MAX(event_time)`).
 
 ---
