@@ -35,6 +35,12 @@ Logistics operations across Egyptian ports often suffer from delayed status upda
 
 ---
 
+## Demo Video
+
+https://github.com/user-attachments/assets/d5883680-a93b-458c-91ef-54c9073dc37a
+
+---
+
 ## 1. Lambda Architecture & Data Flow
 
 ```mermaid
