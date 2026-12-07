@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace the 1-line placeholder in `README.md` with complete, accurate project documentation covering the Lambda architecture (Streaming + Batch), repository layout, Local (`$0`) & Azure Synapse quickstarts, and the 5 team roles.
+**Goal:** Unify and upgrade `README.md` with complete, accurate project documentation covering the Lambda architecture (Streaming + Batch), visual Mermaid graphs, repository layout, Local (`$0`) & Azure Synapse quickstarts, verified benchmarks, CI, and the 5 team roles.
 
 **Architecture:** `README.md` acts as the entry point for engineers, reviewers, and demo evaluators, linking directly to `docs/architecture.md`, `docs/data_contract.md`, `docs/synapse_setup_checklist.md`, and `ENVIRONMENT.md` without duplicating deep implementation details.
 
@@ -25,13 +25,13 @@
 - Reference: `ENVIRONMENT.md`
 - Reference: `docs/synapse_setup_checklist.md`
 
-- [ ] **Step 1: Write `README.md`**
+- [x] **Step 1: Write `README.md`**
   Include:
   1. Project Overview (Operations Streaming vs. Management Batch).
-  2. End-to-End Architecture Diagram (Mermaid).
-  3. Repository Structure (`simulator/`, `spark/`, `dbt/`, `airflow/`, `sql/`, `scripts/`, `docs/`).
-  4. Quickstart — Local `$0` Mode (venv, `check_env.py`, simulator, local loader, `dbt --target local`, `pytest`).
-  5. Quickstart — Azure Synapse Mode (`Built-in` Serverless SQL & `lct_dw` Dedicated Pool with Pause cost rule).
-  6. Team Roles (Roles 1–5) & Key Documentation links.
-- [ ] **Step 2: Verify all relative file links in `README.md` resolve to existing files**
+  2. End-to-End Architecture Diagram, SLA/Late-Event Flow & Benchmark Graph (Mermaid).
+  3. Repository Structure (`simulator/`, `spark/`, `dbt/`, `airflow/`, `sql/`, `scripts/`, `tests/qa/`, `docs/`).
+  4. Quickstart — Local `$0` Mode (`.venv` Python/dbt executables, `check_env.py`, simulator, local loader, `dbt/profiles.yml` setup, `dbt --target local`, `pytest spark/tests tests/qa`, Airflow Docker).
+  5. Quickstart — Azure Synapse Mode (`ODBC Driver 18`, `Built-in` Serverless SQL & `lct_dw` Dedicated Pool with Pause cost rule).
+  6. Verified Benchmarks, CI Pipeline, Team Roles (Roles 1–5) & Key Documentation links.
+- [x] **Step 2: Verify all relative file links in `README.md` resolve to existing files**
   Run a Python check verifying every markdown link target in `README.md` exists on disk.
