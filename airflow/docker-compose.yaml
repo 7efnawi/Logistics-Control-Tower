@@ -46,11 +46,14 @@
 ---
 x-airflow-common:
   &airflow-common
-  # In order to add custom dependencies or upgrade provider packages you can use your extended image.
-  # Comment the image line, place your Dockerfile in the directory where you placed the docker-compose.yaml
-  # and uncomment the "build" line below, Then run `docker-compose build` to build the images.
-  image: ${AIRFLOW_IMAGE_NAME:-apache/airflow:2.10.5}
-  # build: .
+  # Custom image built from airflow/Dockerfile: adds OpenJDK 17 (PySpark),
+  # Microsoft ODBC Driver 18 + mssql-tools18 (sqlcmd), and the team's
+  # Python requirements. Build context is the repo root so requirements.txt
+  # is copied in.
+  build:
+    context: ..
+    dockerfile: airflow/Dockerfile
+  image: ${AIRFLOW_IMAGE_NAME:-lct-airflow:2.10.5}
   environment:
     &airflow-common-env
     AIRFLOW__CORE__EXECUTOR: CeleryExecutor
@@ -77,6 +80,12 @@ x-airflow-common:
     # WARNING: Use _PIP_ADDITIONAL_REQUIREMENTS option ONLY for a quick checks
     # for other purpose (development, test and especially production usage) build/extend Airflow image.
     _PIP_ADDITIONAL_REQUIREMENTS: ${_PIP_ADDITIONAL_REQUIREMENTS:-}
+    # Synapse Serverless SQL (used by hourly_exceptions_dag.py via sqlcmd).
+    # NOT the Dedicated Pool (lct_dw, used by dbt).
+    SYNAPSE_SERVERLESS_SERVER: ${SYNAPSE_SERVERLESS_SERVER:-}
+    SYNAPSE_SERVERLESS_DB: ${SYNAPSE_SERVERLESS_DB:-lct_live}
+    SYNAPSE_SERVERLESS_USER: ${SYNAPSE_SERVERLESS_USER:-}
+    SYNAPSE_SERVERLESS_PASSWORD: ${SYNAPSE_SERVERLESS_PASSWORD:-}
     # The following line can be used to set a custom config file, stored in the local config folder
     # If you want to use it, outcomment it and replace airflow.cfg with the name of your config file
     # AIRFLOW_CONFIG: '/opt/airflow/config/airflow.cfg'
