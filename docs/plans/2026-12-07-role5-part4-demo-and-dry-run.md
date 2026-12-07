@@ -20,21 +20,21 @@
 ### Task 1: Write Demo Script & Dry-Run Runbook (`docs/demo_script.md`)
 
 **Files:**
-- Create: `docs/demo_script.md`
+- Create: `docs/demo_script.md`, `docs/screenshots/README.md`
 - Reference: `docs/role5_sql_qa_docs_tasks.md`
 - Reference: `sql/exception_report.sql`
 - Reference: `sql/synapse/03_validate_marts.sql`
 
-- [ ] **Step 1: Write `docs/demo_script.md`**
+- [x] **Step 1: Write `docs/demo_script.md` & `docs/screenshots/README.md`**
   Include:
   1. Dry-Run (Days 19–20) pre-flight checklist.
   2. Exact SQL queries and expected visual proof for all 4 demo points:
-     - Proof 1: `vw_shipment_status_live` + late-event immunity (`delivered` never regresses).
+     - Proof 1: `vw_shipment_status_live` joined with `vw_shipment_events_live` + late-event immunity (`delivered` never regresses).
      - Proof 2: Early `at_risk` flagging (`ETA > promised_date` before `promised_date`).
-     - Proof 3: `mart_carrier_scorecards` (≥ 3 months, `FastLine` vs. `SlowWave`).
+     - Proof 3: `mart_carrier_scorecards` (`avg_transit_hours`, ≥ 3 months, `FastLine` vs. `SlowWave`).
      - Proof 4: `sql/exception_report.sql` (`At risk`, `Stuck > 48h`, `Silent > 6h`) + Airflow DAGs + Architecture Diagram.
-  3. Post-demo `lct_dw` **Pause** verification step.
-- [ ] **Step 2: Verify all relative links in `docs/demo_script.md`**
+  3. Separate `dry_run/` & `final/` screenshot instructions and post-demo `lct_dw` **Pause** verification step.
+- [x] **Step 2: Verify all relative links in `docs/demo_script.md` and `docs/screenshots/README.md`**
   Confirm every referenced file exists in the repository.
 
 ---

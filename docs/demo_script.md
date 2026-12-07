@@ -21,21 +21,30 @@
 
 ## 2. Live Demo Flow & 4 Required Proof Points
 
-### Proof 1 — Late-Event Immunity (`vw_shipment_status_live`)
-Show that out-of-order late events (`at_port` arriving after `delivered`) never regress a shipment's status (`s.event_time > t.event_time` Delta `MERGE` guard):
+### Proof 1 — Late-Event Immunity (`vw_shipment_events_live` + `vw_shipment_status_live`)
+Show an older `at_port` event arriving after the shipment was already `delivered` (`e.ingest_time > s.event_time`) while `vw_shipment_status_live` still retains `status = 'delivered'` (`s.event_time > t.event_time` Delta `MERGE` guard):
 ```sql
 USE lct_live;
 SELECT TOP 20
-    shipment_id,
-    status,
-    event_time,
-    ingest_time,
-    DATEDIFF(HOUR, CAST(event_time AS DATETIME2), CAST(ingest_time AS DATETIME2)) AS ingest_lag_hours
-FROM dbo.vw_shipment_status_live
-WHERE status = 'delivered'
+    s.shipment_id,
+    s.status AS current_retained_status,
+    s.event_time AS current_event_time,
+    e.status AS late_event_status,
+    e.event_time AS late_event_time,
+    e.ingest_time AS late_ingest_time,
+    CAST(
+        DATEDIFF(SECOND, CAST(e.event_time AS DATETIME2), CAST(e.ingest_time AS DATETIME2)) / 3600.0
+        AS DECIMAL(10, 2)
+    ) AS ingest_lag_hours
+FROM dbo.vw_shipment_status_live AS s
+INNER JOIN dbo.vw_shipment_events_live AS e
+    ON s.shipment_id = e.shipment_id
+WHERE s.status = 'delivered'
+  AND e.status = 'at_port'
+  AND CAST(e.ingest_time AS DATETIME2) > CAST(s.event_time AS DATETIME2)
 ORDER BY ingest_lag_hours DESC;
 ```
-- **Supporting QA Evidence:** `pytest spark/tests/test_late_events.py -v`
+- **Supporting QA Evidence:** `.\.venv\Scripts\pytest.exe spark/tests/test_late_events.py -v`
 
 ---
 
@@ -51,7 +60,7 @@ SELECT TOP 20
     avg_speed_kmh,
     at_risk
 FROM dbo.vw_shipment_status_live
-WHERE status <> 'delivered'
+WHERE COALESCE(status, '') <> 'delivered'
   AND at_risk = 1
   AND CAST(promised_date AS DATETIME2) > SYSUTCDATETIME()
 ORDER BY ETA DESC;
@@ -69,7 +78,7 @@ SELECT
     lane,
     total_shipments,
     on_time_delivery_pct,
-    avg_total_transit_hours
+    avg_transit_hours
 FROM marts.mart_carrier_scorecards
 WHERE carrier_id IN ('C1', 'C4')
 ORDER BY scorecard_month DESC, carrier_id, lane;
@@ -85,13 +94,17 @@ ORDER BY scorecard_month DESC, carrier_id, lane;
 
 ---
 
-## 3. Screenshots & Evidence Folder
+## 3. Screenshots & Evidence Folders
 
-Save all captured Dry-Run / Demo screenshots into [docs/screenshots/](./screenshots/README.md) using the filenames listed there (`01_late_events_vw_shipment_status.png` through `04_exception_report_and_airflow.png`).
+Save Dry-Run and Final Demo screenshots in separate session subfolders under [docs/screenshots/](./screenshots/README.md) so Final Demo captures never overwrite Dry-Run evidence:
+- Days 19–20 Dry-Run: `docs/screenshots/dry_run/` (`01_late_events_vw_shipment_status.png` through `05_local_qa_tests.png`)
+- Day 21 Final Demo: `docs/screenshots/final/` (`01_late_events_vw_shipment_status.png` through `05_local_qa_tests.png`)
 
 ---
 
 ## 4. Post-Demo Cost Control (Mandatory)
 
 > [!CAUTION]
-> Immediately after the Dry-Run (Days 19–20) and immediately after the Final Demo (Day 21), go to **Synapse Studio → Manage → SQL pools** and click **Pause** on `lct_dw` (`DW100c`).
+> Immediately after the Dry-Run (Days 19–20) and immediately after the Final Demo (Day 21):
+> 1. Go to **Synapse Studio → Manage → SQL pools** and click **Pause** on `lct_dw` (`DW100c`).
+> 2. **Verify `Paused` status:** Refresh Synapse Studio (or run `az synapse sql pool show --name lct_dw ... --query status`) and wait until the status explicitly displays **`Paused`**. If it stays `Pausing` or `Online`, retry and investigate before finishing the session.
