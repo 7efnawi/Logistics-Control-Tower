@@ -1,0 +1,5 @@
+expression DataFolderPath = "D:\programming\DEPI - DE\Project\Logistics Control Tower\powerbi\data" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]
+	lineageTag: bbed7707-c00e-4238-865e-84a451e640ef
+
+	annotation PBI_ResultType = Text
+

@@ -1,0 +1,97 @@
+/// Daily calendar dimension spanning full months across shipment pickups, promises, and deliveries.
+table Calendar
+	lineageTag: ae1b0ca4-d84e-4525-876b-9f8fffee6337
+	dataCategory: Time
+
+	column Date
+		dataType: dateTime
+		isKey
+		formatString: yyyy-mm-dd
+		lineageTag: c03b26f4-c296-4e4c-a9cd-eb9e65e92260
+		summarizeBy: none
+		sourceColumn: Date
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column Year
+		dataType: int64
+		formatString: 0
+		lineageTag: 017b3cc7-6bff-4a5b-8922-69716d81c6ce
+		summarizeBy: none
+		sourceColumn: Year
+
+	column Quarter
+		dataType: string
+		lineageTag: 96a5548f-ea81-48c5-a73d-bee3cd5e4fcd
+		summarizeBy: none
+		sourceColumn: Quarter
+
+	column 'Month Number'
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 2830efef-5733-4816-a620-b0e8b7c6ed52
+		summarizeBy: none
+		sourceColumn: MonthNum
+
+	column Month
+		dataType: string
+		lineageTag: 5a1d57ee-45f4-4981-b15f-c0d2463134b1
+		summarizeBy: none
+		sourceColumn: Month
+		sortByColumn: 'Month Number'
+
+	column 'Month Year'
+		dataType: string
+		lineageTag: eb386d72-03f1-45da-a46d-1c8741cd0655
+		summarizeBy: none
+		sourceColumn: MonthYear
+		sortByColumn: 'Year Month Key'
+
+	column 'Month Start'
+		dataType: dateTime
+		isHidden
+		formatString: yyyy-mm-dd
+		lineageTag: 22422a82-d8ee-485f-9923-f1416e260d57
+		summarizeBy: none
+		sourceColumn: MonthStart
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column 'Year Month Key'
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 97d23ac0-9305-4ac5-aa8f-0bdfdb5617b9
+		summarizeBy: none
+		sourceColumn: YearMonthKey
+
+	hierarchy 'Calendar Hierarchy'
+		lineageTag: f22b8569-139c-484b-921e-6190a541b698
+
+		level Year
+			lineageTag: c01dfab8-6df2-47d0-a3ea-dff3cf0e64c5
+			column: Year
+
+		level Quarter
+			lineageTag: 264e3916-03e1-4adb-a387-8ac7d012a39e
+			column: Quarter
+
+		level 'Month Year'
+			lineageTag: cdacf0ac-0143-4852-a1b6-8786eafee845
+			column: 'Month Year'
+
+		level Date
+			lineageTag: 68f74711-09d8-44ac-b2f6-ed8766c4fa7b
+			column: Date
+
+	partition Calendar = m
+		mode: import
+		source =
+				let
+				    Source = Csv.Document(File.Contents(DataFolderPath & "\dim_date.csv"), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.None]),
+				    Promoted = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
+				    Typed = Table.TransformColumnTypes(Promoted, {{"Date", type date}, {"Year", Int64.Type}, {"Quarter", type text}, {"MonthNum", Int64.Type}, {"Month", type text}, {"MonthYear", type text}, {"MonthStart", type date}, {"YearMonthKey", Int64.Type}}, "en-US")
+				in
+				    Typed
+

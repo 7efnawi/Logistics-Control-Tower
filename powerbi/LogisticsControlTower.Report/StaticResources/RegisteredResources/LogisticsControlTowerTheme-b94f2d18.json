@@ -1,0 +1,65 @@
+{
+  "name": "LogisticsControlTowerTheme-b94f2d18.json",
+  "dataColors": [
+    "#38BDF8",
+    "#22D3EE",
+    "#10B981",
+    "#F59E0B",
+    "#EF4444",
+    "#A78BFA",
+    "#FB923C",
+    "#60A5FA",
+    "#2DD4BF",
+    "#A3E635",
+    "#F472B6",
+    "#94A3B8"
+  ],
+  "good": "#10B981",
+  "neutral": "#F59E0B",
+  "bad": "#EF4444",
+  "maximum": "#22D3EE",
+  "center": "#38BDF8",
+  "minimum": "#1E3A5F",
+  "null": "#64748B",
+  "foreground": "#F8FAFC",
+  "foregroundNeutralSecondary": "#94A3B8",
+  "backgroundLight": "#1E2D4A",
+  "foregroundNeutralTertiary": "#64748B",
+  "background": "#111B2E",
+  "backgroundNeutral": "#162238",
+  "tableAccent": "#06B6D4",
+  "textClasses": {
+    "callout": {
+      "fontSize": 22,
+      "fontFace": "Segoe UI Bold",
+      "color": "#F8FAFC"
+    },
+    "title": {
+      "fontSize": 11,
+      "fontFace": "Segoe UI Semibold",
+      "color": "#F8FAFC"
+    },
+    "header": {
+      "fontSize": 10,
+      "fontFace": "Segoe UI Semibold",
+      "color": "#22D3EE"
+    },
+    "label": {
+      "fontSize": 9,
+      "fontFace": "Segoe UI",
+      "color": "#E2E8F0"
+    }
+  },
+  "visualStyles": {
+    "tableEx": {
+      "*": {
+        "columnHeaders": [
+          {
+            "autoSizeColumnWidth": true,
+            "columnAdjustment": "growToFit"
+          }
+        ]
+      }
+    }
+  }
+}

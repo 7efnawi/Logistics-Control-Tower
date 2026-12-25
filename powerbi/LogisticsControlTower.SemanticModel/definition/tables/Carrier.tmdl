@@ -1,0 +1,34 @@
+/// Freight carrier master dimension (one row per carrier_id).
+table Carrier
+	lineageTag: 234c7266-aec1-4dec-ac3b-404dd404ddb5
+
+	column 'Carrier Key'
+		dataType: string
+		isHidden
+		lineageTag: c1c25168-6f54-44fd-8d9f-641a46b4474a
+		summarizeBy: none
+		sourceColumn: carrier_id
+
+	column Carrier
+		dataType: string
+		lineageTag: f7a00a5d-f029-4b36-90fa-6c64bff6be76
+		isDefaultLabel
+		summarizeBy: none
+		sourceColumn: carrier_name
+
+	column 'Carrier Label'
+		dataType: string
+		lineageTag: 1f8bafe7-a267-4e76-b062-6f5cb373cca6
+		summarizeBy: none
+		sourceColumn: carrier_label
+
+	partition Carrier = m
+		mode: import
+		source =
+				let
+				    Source = Csv.Document(File.Contents(DataFolderPath & "\dim_carrier.csv"), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.None]),
+				    Promoted = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
+				    Typed = Table.TransformColumnTypes(Promoted, {{"carrier_id", type text}, {"carrier_name", type text}, {"carrier_label", type text}}, "en-US")
+				in
+				    Typed
+

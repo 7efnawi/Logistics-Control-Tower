@@ -1,0 +1,33 @@
+relationship 'Shipments to Pickup Date'
+	fromColumn: Shipments.'Pickup Date'
+	toColumn: Calendar.Date
+
+relationship 'Shipments to Delivery Date'
+	isActive: false
+	fromColumn: Shipments.'Delivery Date'
+	toColumn: Calendar.Date
+
+relationship 'Shipments to Carrier'
+	fromColumn: Shipments.'Carrier Key'
+	toColumn: Carrier.'Carrier Key'
+
+relationship 'Shipments to Port'
+	fromColumn: Shipments.'Port Key'
+	toColumn: Port.'Port Key'
+
+relationship 'Shipments to Lane'
+	fromColumn: Shipments.Lane
+	toColumn: Lane.Lane
+
+relationship 'Live Exceptions to Carrier'
+	fromColumn: 'Live Exceptions'.'Carrier Key'
+	toColumn: Carrier.'Carrier Key'
+
+relationship 'Live Exceptions to Port'
+	fromColumn: 'Live Exceptions'.'Port Key'
+	toColumn: Port.'Port Key'
+
+relationship 'Live Exceptions to Lane'
+	fromColumn: 'Live Exceptions'.Lane
+	toColumn: Lane.Lane
+

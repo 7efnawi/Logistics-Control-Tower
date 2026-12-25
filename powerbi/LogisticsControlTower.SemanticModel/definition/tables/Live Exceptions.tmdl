@@ -1,0 +1,197 @@
+/// Live operational snapshot of active (non-delivered) shipments mirroring sql/exception_report.sql (one row per active shipment_id).
+table 'Live Exceptions'
+	lineageTag: b8a5bd8b-85ba-4681-96b9-55d440ad2d2b
+
+	column 'Shipment ID'
+		dataType: string
+		lineageTag: 41666289-26dd-42d5-b2ba-4f96a9069b5f
+		summarizeBy: none
+		sourceColumn: shipment_id
+
+	column 'Carrier Key'
+		dataType: string
+		isHidden
+		lineageTag: 3ab27626-9262-4204-8f86-c2937af44cbb
+		summarizeBy: none
+		sourceColumn: carrier_id
+
+	column 'Port Key'
+		dataType: string
+		isHidden
+		lineageTag: 538ab6cc-e0be-4a96-bcc4-bdcc6f5b81a7
+		summarizeBy: none
+		sourceColumn: origin_port_id
+
+	column Lane
+		dataType: string
+		isHidden
+		lineageTag: e135d7cb-a871-4796-bf4d-451bff394fbd
+		summarizeBy: none
+		sourceColumn: lane
+
+	column Destination
+		dataType: string
+		lineageTag: dcfb3518-6230-4d72-971b-da210ee24a57
+		dataCategory: City
+		summarizeBy: none
+		sourceColumn: destination_city
+
+	column 'Status Code'
+		dataType: string
+		isHidden
+		lineageTag: d2a74581-7518-40e7-9767-992a8ba71d97
+		summarizeBy: none
+		sourceColumn: status
+
+	column Status
+		dataType: string
+		lineageTag: c1914204-53d5-4814-957d-a455892f4188
+		summarizeBy: none
+		sourceColumn: status_label
+		sortByColumn: 'Stage Order'
+
+	column 'Stage Order'
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 0b695ac5-c7f0-4a7b-9fce-f427aa63de61
+		summarizeBy: none
+		sourceColumn: status_stage_order
+
+	column 'Event Time'
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn
+		lineageTag: 5276367d-95a3-4978-8f75-3ab652ef0a66
+		summarizeBy: none
+		sourceColumn: event_time
+
+	column Location
+		dataType: string
+		lineageTag: 3a1b4d26-7859-4049-915c-ed48915fb284
+		summarizeBy: none
+		sourceColumn: location
+
+	column 'Promised Date'
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn
+		lineageTag: 3ca623ef-7840-4a84-a32a-3d0edf6ba1c1
+		summarizeBy: none
+		sourceColumn: promised_date
+
+	column ETA
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn
+		lineageTag: 61ec2159-1694-4040-ab46-e9de265f8aa9
+		summarizeBy: none
+		sourceColumn: ETA
+
+	column 'Avg Speed (km/h)'
+		dataType: double
+		formatString: #,##0.0
+		lineageTag: 310e3e90-fc51-4e94-82cf-095db8b20cda
+		summarizeBy: none
+		sourceColumn: avg_speed_kmh
+
+	column 'Delay Risk Score'
+		dataType: double
+		formatString: 0
+		lineageTag: 0ac7aeeb-1495-4513-ab77-962fa24e7dae
+		summarizeBy: none
+		sourceColumn: delay_risk_score
+
+	column 'Risk Band'
+		dataType: string
+		lineageTag: fb4ff905-f29a-4c41-a498-85a199b298ef
+		summarizeBy: none
+		sourceColumn: risk_band
+
+	column 'Last Ping Time'
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn
+		lineageTag: 61996eda-85e1-4c37-a02a-eecb221fb3fb
+		summarizeBy: none
+		sourceColumn: last_ping_time
+
+	column 'Hours in Status'
+		dataType: double
+		formatString: #,##0.0
+		lineageTag: 821938ef-8fca-4241-b541-4e569a8b3837
+		summarizeBy: none
+		sourceColumn: hours_in_status
+
+	column 'Hours Since Ping'
+		dataType: double
+		formatString: #,##0.0
+		lineageTag: d712ac0f-5415-4e04-97f6-902a2a0f99de
+		summarizeBy: none
+		sourceColumn: hours_since_ping
+
+	column 'Is At Risk'
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 73eb0d26-40cd-4871-9046-6f44bf6416cc
+		summarizeBy: none
+		sourceColumn: is_at_risk
+
+	column 'Is Stuck'
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: e4585fd5-33a2-4b37-85e8-e83460caafc1
+		summarizeBy: none
+		sourceColumn: is_stuck
+
+	column 'Is Silent'
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: b2a1d95c-2761-4e47-8292-a2b12462dcc1
+		summarizeBy: none
+		sourceColumn: is_silent
+
+	column 'Is Exception'
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 2307cb0c-4312-4a87-b3c6-2c7f9090d2a0
+		summarizeBy: none
+		sourceColumn: is_any_exception
+
+	column 'Exception Type'
+		dataType: string
+		lineageTag: d50ef86a-78f9-48ef-b679-b83ceee5fe20
+		summarizeBy: none
+		sourceColumn: exception_type
+
+	column 'Current Latitude'
+		dataType: double
+		lineageTag: 2172e086-0a84-46c3-9a66-ec4b8b4573c0
+		dataCategory: Latitude
+		summarizeBy: none
+		sourceColumn: current_lat
+
+	column 'Current Longitude'
+		dataType: double
+		lineageTag: 50bacd82-f5c5-48d5-af0d-c314ae6e4886
+		dataCategory: Longitude
+		summarizeBy: none
+		sourceColumn: current_lon
+
+	column 'Snapshot Clock (UTC)'
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn
+		lineageTag: af5f5a8e-f483-450d-a4ba-ad3bdcff06ab
+		summarizeBy: none
+		sourceColumn: ref_time
+
+	partition 'Live Exceptions' = m
+		mode: import
+		source =
+				let
+				    Source = Csv.Document(File.Contents(DataFolderPath & "\fact_live_exceptions.csv"), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.None]),
+				    Promoted = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
+				    Typed = Table.TransformColumnTypes(Promoted, {{"shipment_id", type text}, {"carrier_id", type text}, {"origin_port_id", type text}, {"lane", type text}, {"destination_city", type text}, {"status", type text}, {"status_label", type text}, {"status_stage_order", Int64.Type}, {"event_time", type datetime}, {"location", type text}, {"promised_date", type datetime}, {"ETA", type datetime}, {"avg_speed_kmh", type number}, {"delay_risk_score", type number}, {"risk_band", type text}, {"last_ping_time", type datetime}, {"hours_in_status", type number}, {"hours_since_ping", type number}, {"is_at_risk", Int64.Type}, {"is_stuck", Int64.Type}, {"is_silent", Int64.Type}, {"is_any_exception", Int64.Type}, {"exception_type", type text}, {"current_lat", type number}, {"current_lon", type number}, {"ref_time", type datetime}}, "en-US")
+				in
+				    Typed
+
