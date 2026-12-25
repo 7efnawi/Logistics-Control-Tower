@@ -1,0 +1,49 @@
+/// Egyptian origin port master dimension (one row per port_id).
+table Port
+	lineageTag: 5c14d054-68f4-403c-abd8-604407c38374
+
+	column 'Port Key'
+		dataType: string
+		isHidden
+		lineageTag: a450605b-fe65-4227-9709-544637d92241
+		summarizeBy: none
+		sourceColumn: port_id
+
+	column Port
+		dataType: string
+		lineageTag: 64b3fa34-c3cc-4d66-83f8-c53cca930ea8
+		isDefaultLabel
+		summarizeBy: none
+		sourceColumn: port_name
+
+	column Country
+		dataType: string
+		lineageTag: 908a8b03-77a8-448e-b749-ae2f61d4fc88
+		dataCategory: Country
+		summarizeBy: none
+		sourceColumn: country
+
+	column Latitude
+		dataType: double
+		lineageTag: 44332c4f-8d39-44c9-8c91-a984b5be45e1
+		dataCategory: Latitude
+		summarizeBy: none
+		sourceColumn: lat
+
+	column Longitude
+		dataType: double
+		lineageTag: 48bb68df-5ef3-4b20-853b-43fcf9aa5738
+		dataCategory: Longitude
+		summarizeBy: none
+		sourceColumn: lon
+
+	partition Port = m
+		mode: import
+		source =
+				let
+				    Source = Csv.Document(File.Contents(DataFolderPath & "\dim_port.csv"), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.None]),
+				    Promoted = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
+				    Typed = Table.TransformColumnTypes(Promoted, {{"port_id", type text}, {"port_name", type text}, {"country", type text}, {"lat", type number}, {"lon", type number}}, "en-US")
+				in
+				    Typed
+

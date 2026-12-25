@@ -50,3 +50,7 @@ PROJECT.md
 PROJECT_LOG.md
 HANDOFF.md
 docs/plans/
+
+# Power BI local cache & exported CSV data
+powerbi/**/.pbi/
+powerbi/data/
