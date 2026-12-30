@@ -1,0 +1,235 @@
+/// Batch shipment lifecycle fact table (one row per shipment_id) sourced from dbt int_shipment_milestones and enriched with Silver ETA/risk.
+table Shipments
+	lineageTag: ed2b48d8-4247-4aa6-9511-ee7307463ea7
+
+	column 'Shipment ID'
+		dataType: string
+		lineageTag: 91a883fd-0360-42f9-9ccc-1b58b91edb76
+		summarizeBy: none
+		sourceColumn: shipment_id
+
+	column 'Carrier Key'
+		dataType: string
+		isHidden
+		lineageTag: 3153d8aa-7727-4d36-b380-07e8e3a34983
+		summarizeBy: none
+		sourceColumn: carrier_id
+
+	column 'Port Key'
+		dataType: string
+		isHidden
+		lineageTag: 4d217942-a50d-466a-88db-9ee8fb151621
+		summarizeBy: none
+		sourceColumn: origin_port_id
+
+	column Lane
+		dataType: string
+		isHidden
+		lineageTag: d38c195e-06a7-4494-ae81-68db996265a9
+		summarizeBy: none
+		sourceColumn: lane
+
+	column Destination
+		dataType: string
+		lineageTag: bb61d5b8-9449-4da7-878a-c1a6252eab17
+		dataCategory: City
+		summarizeBy: none
+		sourceColumn: destination_city
+
+	column 'Status Code'
+		dataType: string
+		isHidden
+		lineageTag: 74f09b04-d2da-44eb-bd79-ba52159eaff9
+		summarizeBy: none
+		sourceColumn: current_status
+
+	column Status
+		dataType: string
+		lineageTag: ecab7d35-b8fa-4c1b-bd02-2404e1e43d4f
+		summarizeBy: none
+		sourceColumn: status_label
+		sortByColumn: 'Stage Order'
+
+	column 'Stage Order'
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 258d5af8-69ad-4d0a-9916-38e4d24c1eb8
+		summarizeBy: none
+		sourceColumn: status_stage_order
+
+	column 'Is Delivered'
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 706ef220-b3dd-43f0-8eb6-ce33d0034b28
+		summarizeBy: none
+		sourceColumn: is_delivered
+
+	column 'Is On Time'
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 2c2b7bf7-54f3-4c2d-a53b-72257ffd9403
+		summarizeBy: none
+		sourceColumn: is_on_time
+
+	column 'Pickup Date'
+		dataType: dateTime
+		isHidden
+		formatString: yyyy-mm-dd
+		lineageTag: 221a0920-63b5-4e40-9606-1e83132e225c
+		summarizeBy: none
+		sourceColumn: pickup_date
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column 'Delivery Date'
+		dataType: dateTime
+		isHidden
+		formatString: yyyy-mm-dd
+		lineageTag: e412b6c8-0a96-4420-b4fb-7b9e93e39aa3
+		summarizeBy: none
+		sourceColumn: delivery_date
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column 'Pickup Month'
+		dataType: dateTime
+		isHidden
+		formatString: yyyy-mm-dd
+		lineageTag: 5cf8eaec-8604-49f6-add9-3b393fc86dc0
+		summarizeBy: none
+		sourceColumn: pickup_month
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column 'Delivery Month'
+		dataType: dateTime
+		isHidden
+		formatString: yyyy-mm-dd
+		lineageTag: 144e5f64-bb87-408c-ab65-e375002b70aa
+		summarizeBy: none
+		sourceColumn: delivery_month
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column 'Scheduled Pickup'
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn
+		lineageTag: b88379c8-689d-4363-97f9-5ccd9e0754cc
+		summarizeBy: none
+		sourceColumn: scheduled_pickup_at
+
+	column 'Promised Date'
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn
+		lineageTag: cdc6a973-5d46-4a81-981a-8838236ba218
+		summarizeBy: none
+		sourceColumn: promised_at
+
+	column 'Picked Up At'
+		dataType: dateTime
+		isHidden
+		formatString: yyyy-mm-dd hh:nn
+		lineageTag: 0fa85f6c-d6f4-48bb-8cdb-3a83eb4ed965
+		summarizeBy: none
+		sourceColumn: picked_up_at
+
+	column 'At Port At'
+		dataType: dateTime
+		isHidden
+		formatString: yyyy-mm-dd hh:nn
+		lineageTag: bb8c7be7-51b8-4dc6-b1a2-3a4147f1a1a5
+		summarizeBy: none
+		sourceColumn: at_port_at
+
+	column 'Customs At'
+		dataType: dateTime
+		isHidden
+		formatString: yyyy-mm-dd hh:nn
+		lineageTag: 634199ae-4934-4bab-94fc-af399a372396
+		summarizeBy: none
+		sourceColumn: customs_at
+
+	column 'Out For Delivery At'
+		dataType: dateTime
+		isHidden
+		formatString: yyyy-mm-dd hh:nn
+		lineageTag: c10dff86-a699-478b-a7f1-bef797f47799
+		summarizeBy: none
+		sourceColumn: out_for_delivery_at
+
+	column 'Delivered At'
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn
+		lineageTag: 30c79224-b964-4fae-b935-c23efd7bb2b5
+		summarizeBy: none
+		sourceColumn: delivered_at
+
+	column 'Port Dwell Hours'
+		dataType: double
+		isHidden
+		formatString: #,##0.0
+		lineageTag: 43fc7592-4d6d-4c9d-81f0-3371f8106b41
+		summarizeBy: none
+		sourceColumn: port_dwell_hours
+
+	column 'Customs Hours'
+		dataType: double
+		isHidden
+		formatString: #,##0.0
+		lineageTag: 4216185f-ddd6-4087-b894-cbcd52de30d7
+		summarizeBy: none
+		sourceColumn: customs_hours
+
+	column 'Total Transit Hours'
+		dataType: double
+		isHidden
+		formatString: #,##0.0
+		lineageTag: 57d3646a-f2d2-4422-b82e-954c9b4f13eb
+		summarizeBy: none
+		sourceColumn: total_transit_hours
+
+	column 'Delay Hours'
+		dataType: double
+		isHidden
+		formatString: #,##0.0
+		lineageTag: ce35407f-d601-4cb2-af28-6d22bdb82106
+		summarizeBy: none
+		sourceColumn: delay_hours
+
+	column 'Avg Speed (km/h)'
+		dataType: double
+		isHidden
+		formatString: #,##0.0
+		lineageTag: 4159b926-0179-4c88-9905-b1ee81fe4a22
+		summarizeBy: none
+		sourceColumn: avg_speed_kmh
+
+	column 'Delay Risk Score'
+		dataType: double
+		isHidden
+		formatString: 0
+		lineageTag: e643e611-b39b-4a76-9e9c-030f193e790b
+		summarizeBy: none
+		sourceColumn: delay_risk_score
+
+	column 'At Risk Flag'
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 9b6d0471-1f1f-441b-9867-4a47dd198024
+		summarizeBy: none
+		sourceColumn: at_risk
+
+	partition Shipments = m
+		mode: import
+		source =
+				let
+				    Source = Csv.Document(File.Contents(DataFolderPath & "\fact_shipments.csv"), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.None]),
+				    Promoted = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
+				    Typed = Table.TransformColumnTypes(Promoted, {{"shipment_id", type text}, {"carrier_id", type text}, {"origin_port_id", type text}, {"lane", type text}, {"destination_city", type text}, {"current_status", type text}, {"status_label", type text}, {"status_stage_order", Int64.Type}, {"is_delivered", Int64.Type}, {"is_on_time", Int64.Type}, {"pickup_date", type date}, {"delivery_date", type date}, {"pickup_month", type date}, {"delivery_month", type date}, {"scheduled_pickup_at", type datetime}, {"promised_at", type datetime}, {"picked_up_at", type datetime}, {"at_port_at", type datetime}, {"customs_at", type datetime}, {"out_for_delivery_at", type datetime}, {"delivered_at", type datetime}, {"port_dwell_hours", type number}, {"customs_hours", type number}, {"total_transit_hours", type number}, {"delay_hours", type number}, {"avg_speed_kmh", type number}, {"delay_risk_score", type number}, {"at_risk", Int64.Type}}, "en-US")
+				in
+				    Typed
+

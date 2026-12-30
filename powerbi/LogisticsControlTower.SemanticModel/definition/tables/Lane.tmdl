@@ -1,0 +1,55 @@
+/// Origin-to-destination corridor dimension (one row per shipping lane).
+table Lane
+	lineageTag: ec447a45-45ad-4185-bb7b-0f1ff273dbd2
+
+	column Lane
+		dataType: string
+		lineageTag: 9e1b708e-877f-4f11-963d-f3d158e175f9
+		isDefaultLabel
+		summarizeBy: none
+		sourceColumn: lane
+
+	column 'Origin Port Key'
+		dataType: string
+		isHidden
+		lineageTag: eb28d352-3c86-425e-83f9-cbbacdad5e31
+		summarizeBy: none
+		sourceColumn: origin_port_id
+
+	column 'Origin Port'
+		dataType: string
+		lineageTag: f4b217f8-64d8-4152-8130-9257aec36d92
+		summarizeBy: none
+		sourceColumn: origin_port_name
+
+	column Destination
+		dataType: string
+		lineageTag: 509532fe-49ce-4949-bb15-0debe78e0a65
+		dataCategory: City
+		summarizeBy: none
+		sourceColumn: destination_city
+
+	column 'Destination Lat'
+		dataType: double
+		lineageTag: acd05bdd-7be4-4d86-9484-797ac81f49ec
+		dataCategory: Latitude
+		summarizeBy: none
+		sourceColumn: dest_lat
+
+	column 'Destination Lon'
+		dataType: double
+		lineageTag: 1f9c1840-da80-4bbb-8fbe-a1dccf1099a5
+		dataCategory: Longitude
+		summarizeBy: none
+		sourceColumn: dest_lon
+
+	partition Lane = m
+		mode: import
+		source =
+				let
+				    Source = Csv.Document(File.Contents(DataFolderPath & "\dim_lane.csv"), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.None]),
+				    Promoted = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
+				    Typed = Table.TransformColumnTypes(Promoted, {{"lane", type text}, {"origin_port_id", type text}, {"origin_port_name", type text}, {"destination_city", type text}, {"dest_lat", type number}, {"dest_lon", type number}}, "en-US")
+				in
+				    Typed
+

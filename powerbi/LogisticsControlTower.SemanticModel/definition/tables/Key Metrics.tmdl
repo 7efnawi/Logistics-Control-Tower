@@ -1,0 +1,365 @@
+/// Centralized KPI measures table aligned with dbt marts and sql/exception_report.sql.
+table 'Key Metrics'
+	lineageTag: f5b4b9a8-cc0b-4d6e-8e8f-1c1aaf2de95d
+
+	/// Total shipments in the selected filter context.
+	measure 'Total Shipments' = COUNTROWS ( 'Shipments' )
+		formatString: #,##0
+		displayFolder: 01 Executive KPIs
+		lineageTag: 660876c3-9802-4038-bb51-fab590ce7b38
+
+	/// Shipments that reached delivered status.
+	measure 'Delivered Shipments' =
+			CALCULATE (
+			    COUNTROWS ( 'Shipments' ),
+			    'Shipments'[Is Delivered] = 1
+			)
+		formatString: #,##0
+		displayFolder: 01 Executive KPIs
+		lineageTag: c7b8baa9-9dfd-4e69-90e3-55d674377dfa
+
+	/// Shipments not yet delivered.
+	measure 'Active Shipments' =
+			CALCULATE (
+			    COUNTROWS ( 'Shipments' ),
+			    'Shipments'[Is Delivered] = 0
+			)
+		formatString: #,##0
+		displayFolder: 01 Executive KPIs
+		lineageTag: cb6a39b0-2c93-432c-b267-87ea4833e5db
+
+	/// Delivered shipments arriving on or before promised_at.
+	measure 'On-Time Shipments' =
+			CALCULATE (
+			    COUNTROWS ( 'Shipments' ),
+			    'Shipments'[Is Delivered] = 1,
+			    'Shipments'[Is On Time] = 1
+			)
+		formatString: #,##0
+		displayFolder: 01 Executive KPIs
+		lineageTag: 1129a032-5a88-43b8-a430-da010485687f
+
+	/// Delivered shipments arriving strictly after promised_at.
+	measure 'Late Shipments' =
+			CALCULATE (
+			    COUNTROWS ( 'Shipments' ),
+			    'Shipments'[Is Delivered] = 1,
+			    'Shipments'[Is On Time] = 0
+			)
+		formatString: #,##0
+		displayFolder: 01 Executive KPIs
+		lineageTag: d8b94cee-88a1-4538-bd00-6c4279f3b102
+
+	/// Share of delivered shipments with known SLA status arriving on or before promised_at.
+	measure 'On-Time Delivery %' =
+			VAR _eligible =
+			    CALCULATE (
+			        COUNTROWS ( 'Shipments' ),
+			        'Shipments'[Is Delivered] = 1,
+			        NOT ISBLANK ( 'Shipments'[Is On Time] )
+			    )
+			RETURN
+			    DIVIDE ( [On-Time Shipments], _eligible )
+		formatString: 0.0%
+		displayFolder: 01 Executive KPIs
+		lineageTag: 299c2582-2ad0-4865-8302-2c0dd4b74771
+
+	/// On-Time Delivery % sliced by actual delivery month via inactive Calendar relationship (matches mart_on_time_delivery).
+	measure 'On-Time Delivery % (Delivery Month)' =
+			CALCULATE (
+			    [On-Time Delivery %],
+			    USERELATIONSHIP ( 'Shipments'[Delivery Date], 'Calendar'[Date] )
+			)
+		formatString: 0.0%
+		displayFolder: 01 Executive KPIs
+		lineageTag: 1c6ac5bd-0271-45bd-8926-56d2bc538d4a
+
+	/// Average hours past promised_at across late delivered shipments only.
+	measure 'Avg Delay When Late (hrs)' =
+			CALCULATE (
+			    AVERAGE ( 'Shipments'[Delay Hours] ),
+			    'Shipments'[Is Delivered] = 1,
+			    'Shipments'[Is On Time] = 0
+			)
+		formatString: #,##0.0 "hrs"
+		displayFolder: 01 Executive KPIs
+		lineageTag: df040efa-d8bf-415b-a651-1a81465d96b7
+
+	/// Average port dwell duration from at_port to customs (non-negative guarded).
+	measure 'Avg Port Dwell (hrs)' = AVERAGE ( 'Shipments'[Port Dwell Hours] )
+		formatString: #,##0.0 "hrs"
+		displayFolder: 02 Transit & Dwell
+		lineageTag: a218b088-5052-4ab4-9ff5-07549720225b
+
+	/// Average customs clearance duration from customs to out_for_delivery (non-negative guarded).
+	measure 'Avg Customs Time (hrs)' = AVERAGE ( 'Shipments'[Customs Hours] )
+		formatString: #,##0.0 "hrs"
+		displayFolder: 02 Transit & Dwell
+		lineageTag: c2da318b-1925-4e6e-bbf5-4edbf102932d
+
+	/// Average end-to-end transit duration from picked_up to delivered.
+	measure 'Avg Total Transit (hrs)' = AVERAGE ( 'Shipments'[Total Transit Hours] )
+		formatString: #,##0.0 "hrs"
+		displayFolder: 02 Transit & Dwell
+		lineageTag: d1a7199e-3c49-4f27-9b0b-d9d3e3b85349
+
+	/// Average moving speed estimate assigned by Spark eta_job.
+	measure 'Avg Speed (km/h)' = AVERAGE ( 'Shipments'[Avg Speed (km/h)] )
+		formatString: #,##0.0 "km/h"
+		displayFolder: 02 Transit & Dwell
+		lineageTag: 54c516b5-5166-47f4-bc40-3dceb4d62f28
+
+	/// Highest On-Time Delivery % among carriers in the current filter context.
+	measure 'Top Carrier OTD %' =
+			MAXX (
+			    FILTER (
+			        ALLSELECTED ( 'Carrier'[Carrier] ),
+			        [Delivered Shipments] > 0
+			    ),
+			    [On-Time Delivery %]
+			)
+		formatString: 0.0%
+		displayFolder: 03 Carrier Benchmarks
+		lineageTag: ada8403c-1220-4662-af72-dfb5631fd3f5
+
+	/// Name of the carrier with the highest On-Time Delivery % in the current context.
+	measure 'Top Carrier Name' =
+			VAR _top =
+			    TOPN (
+			        1,
+			        FILTER (
+			            ALLSELECTED ( 'Carrier'[Carrier] ),
+			            [Delivered Shipments] > 0
+			        ),
+			        [On-Time Delivery %], DESC,
+			        'Carrier'[Carrier], ASC
+			    )
+			RETURN
+			    MAXX ( _top, 'Carrier'[Carrier] )
+		displayFolder: 03 Carrier Benchmarks
+		lineageTag: c8e49aaf-d8c5-43e8-9fb8-6eaf06692b6a
+
+	/// Lowest On-Time Delivery % among carriers in the current filter context.
+	measure 'Lowest Carrier OTD %' =
+			MINX (
+			    FILTER (
+			        ALLSELECTED ( 'Carrier'[Carrier] ),
+			        [Delivered Shipments] > 0
+			    ),
+			    [On-Time Delivery %]
+			)
+		formatString: 0.0%
+		displayFolder: 03 Carrier Benchmarks
+		lineageTag: 07a3ce94-46d3-4f05-bf41-4543141f04c5
+
+	/// Name of the carrier with the lowest On-Time Delivery % in the current context.
+	measure 'Lowest Carrier Name' =
+			VAR _bot =
+			    TOPN (
+			        1,
+			        FILTER (
+			            ALLSELECTED ( 'Carrier'[Carrier] ),
+			            [Delivered Shipments] > 0
+			        ),
+			        [On-Time Delivery %], ASC,
+			        'Carrier'[Carrier], ASC
+			    )
+			RETURN
+			    MAXX ( _bot, 'Carrier'[Carrier] )
+		displayFolder: 03 Carrier Benchmarks
+		lineageTag: 79db90a4-f7ff-490a-9e50-ceee51d2b098
+
+	/// Percentage-point performance gap between best and worst carrier in context.
+	measure 'Carrier OTD Spread (pp)' =
+			VAR _gap = ( [Top Carrier OTD %] - [Lowest Carrier OTD %] ) * 100
+			RETURN
+			    IF ( NOT ISBLANK ( [Top Carrier OTD %] ) && NOT ISBLANK ( [Lowest Carrier OTD %] ), _gap )
+		formatString: 0.0 "pp"
+		displayFolder: 03 Carrier Benchmarks
+		lineageTag: 59091435-07ff-40fd-84f9-5e6c68e8c413
+
+	/// Count of active non-delivered shipments in the live Silver snapshot.
+	measure 'Live Active Shipments' = COUNTROWS ( 'Live Exceptions' )
+		formatString: #,##0
+		displayFolder: 04 Live SLA Exceptions
+		lineageTag: b41223ee-ba7e-48bf-ad69-4af813fb1a4f
+
+	/// Active shipments triggering at least one SLA exception (At Risk, Stuck > 48h, or Silent > 6h).
+	measure 'Total Exceptions' =
+			CALCULATE (
+			    COUNTROWS ( 'Live Exceptions' ),
+			    'Live Exceptions'[Is Exception] = 1
+			) + 0
+		formatString: #,##0
+		displayFolder: 04 Live SLA Exceptions
+		lineageTag: 10c0a567-f6b3-4eda-9754-e93e6b6976e8
+
+	/// Active shipments where at_risk = 1 or ETA > promised_date.
+	measure 'At Risk Shipments' =
+			CALCULATE (
+			    COUNTROWS ( 'Live Exceptions' ),
+			    'Live Exceptions'[Is At Risk] = 1
+			) + 0
+		formatString: #,##0
+		displayFolder: 04 Live SLA Exceptions
+		lineageTag: dfc3c00d-ef13-4525-a527-da5ae2c0344f
+
+	/// Active shipments stuck in the same status for more than 48 hours.
+	measure 'Stuck > 48h Shipments' =
+			CALCULATE (
+			    COUNTROWS ( 'Live Exceptions' ),
+			    'Live Exceptions'[Is Stuck] = 1
+			) + 0
+		formatString: #,##0
+		displayFolder: 04 Live SLA Exceptions
+		lineageTag: a0f54620-d12d-4d22-a58e-9e1085eb5f36
+
+	/// Active shipments with no GPS ping for more than 6 hours.
+	measure 'Silent GPS > 6h Shipments' =
+			CALCULATE (
+			    COUNTROWS ( 'Live Exceptions' ),
+			    'Live Exceptions'[Is Silent] = 1
+			) + 0
+		formatString: #,##0
+		displayFolder: 04 Live SLA Exceptions
+		lineageTag: 26d46b3f-c860-49c6-819b-44621db8be97
+
+	/// Share of active shipments currently triggering an SLA exception.
+	measure 'Exception Rate %' = DIVIDE ( [Total Exceptions], [Live Active Shipments] )
+		formatString: 0.0%
+		displayFolder: 04 Live SLA Exceptions
+		lineageTag: 626bf041-c71b-4799-ba53-23122d7f112e
+
+	/// Average rule-based Delay Risk Score (0-100) across active shipments.
+	measure 'Avg Delay Risk Score' = AVERAGE ( 'Live Exceptions'[Delay Risk Score] )
+		formatString: 0.0
+		displayFolder: 04 Live SLA Exceptions
+		lineageTag: c75a11dd-27b9-4e16-93c2-3a7b6c4301d5
+
+	/// Active shipments scoring at or above the high-risk threshold (40).
+	measure 'High Risk Shipments (40+)' =
+			CALCULATE (
+			    COUNTROWS ( 'Live Exceptions' ),
+			    'Live Exceptions'[Delay Risk Score] >= 40
+			) + 0
+		formatString: #,##0
+		displayFolder: 04 Live SLA Exceptions
+		lineageTag: 1d4b7dba-63ad-4866-98fd-ff535e55009f
+
+	/// Semantic color for On-Time Delivery % thresholds (dark-mode tuned).
+	measure 'OTD Status Color' =
+			VAR _otd = [On-Time Delivery %]
+			RETURN
+			    SWITCH (
+			        TRUE (),
+			        ISBLANK ( _otd ), "#94A3B8",
+			        _otd >= 0.95, "#10B981",
+			        _otd >= 0.90, "#F59E0B",
+			        "#EF4444"
+			    )
+		displayFolder: 05 Dynamic Formatting
+		lineageTag: 818a7aa4-8bb7-4465-9769-2b9ddda25208
+
+	/// Semantic color for Delay Risk Score bands (dark-mode tuned).
+	measure 'Risk Score Color' =
+			VAR _score = AVERAGE ( 'Live Exceptions'[Delay Risk Score] )
+			RETURN
+			    SWITCH (
+			        TRUE (),
+			        ISBLANK ( _score ), "#94A3B8",
+			        _score >= 70, "#EF4444",
+			        _score >= 40, "#F59E0B",
+			        _score >= 20, "#22D3EE",
+			        "#10B981"
+			    )
+		displayFolder: 05 Dynamic Formatting
+		lineageTag: 81a1456c-8941-4a25-9a69-4d0cd098f9f6
+
+	/// Variance vs 90% SLA target for Executive Overview OTD card reference label.
+	measure 'OTD Target Delta Label' =
+			VAR _otd = [On-Time Delivery %]
+			VAR _d = ( _otd - 0.90 ) * 100
+			RETURN
+			    IF (
+			        ISBLANK ( _otd ),
+			        BLANK (),
+			        IF (
+			            _d >= 0,
+			            "+" & FORMAT ( _d, "0.0" ) & "pp vs 90% SLA",
+			            FORMAT ( _d, "0.0" ) & "pp vs 90% SLA"
+			        )
+			    )
+		displayFolder: 05 Dynamic Formatting
+		lineageTag: 98528e79-9933-48ed-b155-674599abfafe
+
+	/// Delivered vs active shipment count breakdown for KPI context.
+	measure 'Delivered Active Context' =
+			FORMAT ( [Delivered Shipments], "#,##0" )
+			    & " Delivered · "
+			    & FORMAT ( [Active Shipments], "#,##0" )
+			    & " Active"
+		displayFolder: 05 Dynamic Formatting
+		lineageTag: 69df7fb2-088b-4ec2-968c-78499e2b695e
+
+	/// Late shipment count subtitle for Avg Delay KPI card.
+	measure 'Late Count Context' = FORMAT ( [Late Shipments], "#,##0" ) & " Late Shipments"
+		displayFolder: 05 Dynamic Formatting
+		lineageTag: f2b0f17f-dc07-490c-a7c8-bb313e66870f
+
+	/// Best carrier leader label for Scorecard KPI card.
+	measure 'Top Carrier Context' =
+			IF (
+			    NOT ISBLANK ( [Top Carrier Name] ),
+			    [Top Carrier Name] & " · Leader",
+			    BLANK ()
+			)
+		displayFolder: 05 Dynamic Formatting
+		lineageTag: b650b855-d9dd-4ec2-8cc2-5435176438c1
+
+	/// Lowest carrier attention label for Scorecard KPI card.
+	measure 'Lowest Carrier Context' =
+			IF (
+			    NOT ISBLANK ( [Lowest Carrier Name] ),
+			    [Lowest Carrier Name] & " · Needs Action",
+			    BLANK ()
+			)
+		displayFolder: 05 Dynamic Formatting
+		lineageTag: f3c1bfc8-db22-46bc-993b-f94499f960c3
+
+	/// Percentage of active fleet currently triggering an SLA exception.
+	measure 'Exception Rate Context' =
+			IF (
+			    NOT ISBLANK ( [Exception Rate %] ),
+			    FORMAT ( [Exception Rate %], "0.0%" ) & " of Active Fleet",
+			    BLANK ()
+			)
+		displayFolder: 05 Dynamic Formatting
+		lineageTag: 33dde36f-98ae-4d72-8b77-23bbb2a1107c
+
+	/// Latest replay snapshot UTC clock label for Live SLA Monitor header context.
+	measure 'Live Snapshot Label' =
+			VAR _ts = MAX ( 'Live Exceptions'[Snapshot Clock (UTC)] )
+			RETURN
+			    IF (
+			        NOT ISBLANK ( _ts ),
+			        "Snapshot (UTC): " & FORMAT ( _ts, "yyyy-mm-dd hh:nn" ),
+			        "Snapshot unavailable"
+			    )
+		displayFolder: 05 Dynamic Formatting
+		lineageTag: 8347e16d-e8db-406d-992e-cb78ca5a73c1
+
+	column _Hidden
+		dataType: int64
+		isHidden
+		lineageTag: 865ba941-93f8-4e35-9161-53ec877db741
+		summarizeBy: none
+		sourceColumn: _Hidden
+
+	partition 'Key Metrics' = m
+		mode: import
+		source =
+				let
+				    Source = #table(type table [_Hidden = Int64.Type], {})
+				in
+				    Source
+

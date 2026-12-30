@@ -1,0 +1,25 @@
+model Model
+	culture: en-US
+	defaultPowerBIDataSourceVersion: powerBI_V3
+	discourageImplicitMeasures
+	sourceQueryCulture: ar-EG
+	dataAccessOptions
+		legacyRedirects
+		returnErrorValuesAsNull
+
+annotation __PBI_TimeIntelligenceEnabled = 0
+
+annotation PBI_QueryOrder = ["Calendar","Carrier","Port","Lane","Shipments","Live Exceptions","Key Metrics","DataFolderPath"]
+
+annotation PBI_ProTooling = ["DevMode"]
+
+ref table Calendar
+ref table Carrier
+ref table Port
+ref table Lane
+ref table Shipments
+ref table 'Live Exceptions'
+ref table 'Key Metrics'
+
+ref cultureInfo en-US
+
